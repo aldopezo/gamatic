@@ -315,6 +315,7 @@ const TABLE_MAP={
   recargas:'recargas',
   recomendaciones:'recomendaciones',
   ingresosLote:'ingresos_lote',
+  contratosPos:'contratos_pos',
   stockMaquina:'stock_maquina',
   sencillo:'sencillo',
   tickets:'tickets',
@@ -381,7 +382,7 @@ function useFirebase(){
       const tables=['productos','proveedores','maquinas','stock','traslados','ventas',
         'cobranzas','gastos','sugerencias','devoluciones','stock_maquina','sencillo',
         'tickets','productos_eco','personal','usuarios','listas_precios','cafeteras',
-        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote'];
+        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos'];
       // Supabase devuelve máx. 1000 filas por consulta: se pide por páginas para no perder ventas
       const traerTodo=async(t)=>{
         const cols=t==='ventas_atento'?COLS_ATENTO:'*';
@@ -410,14 +411,14 @@ function useFirebase(){
       const [productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,stockMaquina,sencillo,
         tickets,productosEco,personal,usuarios,listasPrecios,cafeteras,
-        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote]=results.map(r=>toCamel(r.data||[]));
+        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos]=results.map(r=>toCamel(r.data||[]));
 
       if(!mountedRef.current)return;
       const newData={
         productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,
         stockMaquina,sencillo,tickets,productosEco,personal,
-        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,
+        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,
         horario:horarioObj,
       };
       // Solo actualiza si los datos cambiaron — evita re-renders innecesarios que cierran modales
@@ -550,7 +551,22 @@ function LoginScreen({onLogin,usuarios=[]}){
 
 // ─── DASHBOARD con filtro por máquina ──────────────────────────────────────────
 // ─── POS: comisión sobre ventas con tarjeta / QR ───────────────────────────────
-const COMISION_POS_DEFECTO=3.5;
+const COMISION_POS_DEFECTO=3.45;
+// Tarifas del contrato con Niubiz (solicitud de afiliación 651069989, sin IGV): 3.45% + S/ 0.15 por operación; alquiler del POS S/ 63.50 al mes; IGV 18%
+const TARIFA_POS_DEF={tasa:3.45,tasaForaneaVisa:3.99,tasaForaneaMc:4.13,fijo:0.15,igv:18,mensual:63.5,nombre:"Contrato Niubiz",id:null};
+let CONTRATOS_POS=[];
+const setContratosPos=(arr)=>{CONTRATOS_POS=Array.isArray(arr)?arr:[];};
+// Tarifa que aplica a una máquina: el contrato que tenga asignado, o el principal (o el primero vigente); si no hay ninguno, los valores del contrato Niubiz 651069989
+function tarifaPOS(m){
+  const act=CONTRATOS_POS.filter(c=>c.activo!==false);
+  const c=(m&&m.contratoPosId&&CONTRATOS_POS.find(x=>x.id===m.contratoPosId))||act.find(x=>x.principal)||act[0]||CONTRATOS_POS[0];
+  if(!c)return TARIFA_POS_DEF;
+  const n=(v,d)=>v==null||v===""?d:+v;
+  return{tasa:n(c.tasaNacional,3.45),tasaForaneaVisa:n(c.tasaForaneaVisa,3.99),tasaForaneaMc:n(c.tasaForaneaMc,4.13),fijo:n(c.fijoOperacion,0.15),igv:n(c.igv,18),mensual:n(c.alquilerMensual,63.5),nombre:c.nombre,id:c.id};
+}
+const leerTarifaPOS=()=>tarifaPOS(null);
+const comisionOp=(valor,t)=>((+valor||0)*t.tasa/100+t.fijo)*(1+t.igv/100);
+const mensualidadPOS=(m)=>{if(!m||!m.conPos)return 0;const t=tarifaPOS(m);return t.mensual*(1+t.igv/100);};
 const esPagoElectronico=(pago)=>!!pago&&!/efectivo/i.test(String(pago));
 // Trae las ventas ACEPTADAS de Atento en el rango (sin duplicados) con su medio de pago
 async function cargarPagosAtento(ini,fin){
@@ -574,12 +590,13 @@ async function cargarPagosAtento(ini,fin){
 // Por máquina: separa lo cobrado en efectivo (monedas/billetes, sin comisión) de lo cobrado con tarjeta/QR (aquí sí aplica la comisión del POS)
 function comisionPorMaquina(trans,maquinas){
   const res={};
-  (maquinas||[]).forEach(m=>{res[m.id]={bruto:0,comision:0,tasa:m.conPos?(+m.comisionPos||0):0,efectivo:0,qr:0,tarjeta:0};});
+  const maqPorId={};
+  (maquinas||[]).forEach(m=>{maqPorId[m.id]=m;res[m.id]={bruto:0,comision:0,tasa:m.conPos?tarifaPOS(m).tasa:0,efectivo:0,qr:0,tarjeta:0,ops:0,mensual:mensualidadPOS(m)};});
   (trans||[]).forEach(t=>{
     const r=res[t.maquinaId];if(!r)return;
     if(!esPagoElectronico(t.pago)){r.efectivo+=t.valor;return;}
     if(/yape|qr/i.test(String(t.pago)))r.qr+=t.valor;else r.tarjeta+=t.valor;
-    r.bruto+=t.valor;r.comision+=t.valor*r.tasa/100;
+    r.bruto+=t.valor;r.ops++;if(r.tasa>0)r.comision+=comisionOp(t.valor,tarifaPOS(maqPorId[t.maquinaId]));
   });
   return res;
 }
@@ -589,7 +606,8 @@ function useComisionesPOS(data,ini,fin){
   useEffect(()=>{let vivo=true;if(!hayPOS){setTrans([]);return;}
     cargarPagosAtento(ini,fin).then(r=>{if(vivo)setTrans(r);}).catch(()=>{if(vivo)setTrans([]);});
     return()=>{vivo=false;};},[ini,fin,hayPOS,(data.ventasAtento||[]).length]);
-  return useMemo(()=>comisionPorMaquina(trans,data.maquinas),[trans,data.maquinas]);
+  const llaveContratos=JSON.stringify(data.contratosPos||[]);
+  return useMemo(()=>comisionPorMaquina(trans,data.maquinas),[trans,data.maquinas,llaveContratos]);
 }
 const rangoDeMes=(m)=>{const [y,mm]=m.split("-").map(Number);return [m+"-01",m+"-"+String(new Date(y,mm,0).getDate()).padStart(2,"0")];};
 
@@ -698,6 +716,9 @@ function Dashboard({data,recargar=null}){
   const [iniM,finM]=rangoDeMes(mes);
   const comPOS=useComisionesPOS(data,iniM,finM);
   const tcom=maqList.reduce((s,m)=>s+(comPOS[m.id]?.comision||0),0);
+  const tmens=maqList.reduce((s,m)=>s+(comPOS[m.id]?.mensual||0),0);
+  const nTerm=maqList.filter(m=>m.conPos).length;
+  const tarPrinc=leerTarifaPOS();
   // Costo por producto del mes: real si el producto tiene costo; estimado (venta ÷ (1 + % ganancia de la máquina)) si la venta no tiene producto
   const costoProd=useMemo(()=>{
     const [ini,fin]=rangoDeMes(mes);
@@ -718,7 +739,7 @@ function Dashboard({data,recargar=null}){
     const lista=Object.values(filas).sort((a,b)=>b.costo-a.costo);
     return{lista,total:lista.reduce((t,f)=>t+f.costo,0),hayEst:lista.some(f=>f.est)};
   },[data,mes,maqFiltro]);
-  const util=tv-cp-ta-tg-tr-tcom-td;
+  const util=tv-cp-ta-tg-tr-tcom-tmens-td;
   // Ganancia por medio de pago: efectivo (sin comisión) vs POS (tarjeta/QR, menos comisión). Costo repartido según el peso de cada medio en las ventas de la máquina.
   const filasPago=maqList.map(m=>{
     const vm=ventasMes.filter(v=>v.maquinaId===m.id);
@@ -748,7 +769,7 @@ function Dashboard({data,recargar=null}){
         </select>
       </div>
       <div className="cards">
-        {[["Ventas",fmt(tv),"green",`${ventasMes.length} registros`],["Costo de productos",fmt(cp),"red",cpEst>0?`real ${fmt(cpReal)} + estimado ${fmt(cpEst)}`:"costo real"],["Cobranza",fmt(tc),"amber",`${cobranzasMes.length} visitas`],["Alquiler",fmt(ta),"blue",`${maqList.length} máq.`],["Gastos extras",fmt(tg+tr),"red",`${gastosMes.length} reg.${tr>0?" + repuestos "+fmt(tr):""}`],["Comisión POS",fmt(tcom),"red","tarjeta y QR"],["Devoluciones a clientes",fmt(td),"red",`${devMes.length} devolución(es)`],["Utilidad",fmt(util),util>=0?"green":"red","neto del mes"]].map(([l,v,c,s])=>(
+        {[["Ventas",fmt(tv),"green",`${ventasMes.length} registros`],["Costo de productos",fmt(cp),"red",cpEst>0?`real ${fmt(cpReal)} + estimado ${fmt(cpEst)}`:"costo real"],["Cobranza",fmt(tc),"amber",`${cobranzasMes.length} visitas`],["Alquiler",fmt(ta),"blue",`${maqList.length} máq.`],["Gastos extras",fmt(tg+tr),"red",`${gastosMes.length} reg.${tr>0?" + repuestos "+fmt(tr):""}`],["Comisión POS",fmt(tcom),"red",tarPrinc.tasa+"% + S/ "+tarPrinc.fijo.toFixed(2)+" por operación, con IGV"],["Alquiler de POS",fmt(tmens),"red",nTerm+" terminal(es) · S/ "+tarPrinc.mensual.toFixed(2)+" + IGV c/u"],["Devoluciones a clientes",fmt(td),"red",`${devMes.length} devolución(es)`],["Utilidad",fmt(util),util>=0?"green":"red","neto del mes"]].map(([l,v,c,s])=>(
           l==="Utilidad"
             ?<div key={l} className="card" style={{gridColumn:"1 / -1",background:"rgba(16,185,129,.06)",display:"flex",alignItems:"baseline",justifyContent:"space-between",flexWrap:"wrap",gap:8}}><div><div className="card-label" style={{marginBottom:0}}>{l}</div><div className="card-sub">{s}</div></div><div className={`card-value ${c}`} style={{fontSize:26}}>{v}</div></div>
             :<div key={l} className="card"><div className="card-label">{l}</div><div className={`card-value ${c}`}>{v}</div><div className="card-sub">{s}</div></div>
@@ -786,7 +807,7 @@ function Dashboard({data,recargar=null}){
           <div className="table-wrap"><table>
             <thead><tr><th>Máquina</th><th>💵 Efectivo</th><th>Ganancia efectivo</th><th>💳 Tarjeta/QR</th><th>Comisión</th><th>Ganancia POS</th></tr></thead>
             <tbody>{filasPago.map(f=>(
-              <tr key={f.m.id}><td><strong>{f.m.nombre}</strong></td><td>{fmt(f.ef)}</td><td style={{color:"var(--green)",fontWeight:600}}>{fmt(f.gEf)}</td><td>{fmt(f.pos)}</td><td style={{color:"var(--red)"}}>{f.com>0?"−"+fmt(f.com)+" ("+f.tasa+"%)":"—"}</td><td style={{color:"var(--accent2)",fontWeight:600}}>{fmt(f.gPos)}</td></tr>
+              <tr key={f.m.id}><td><strong>{f.m.nombre}</strong></td><td>{fmt(f.ef)}</td><td style={{color:"var(--green)",fontWeight:600}}>{fmt(f.gEf)}</td><td>{fmt(f.pos)}</td><td style={{color:"var(--red)"}}>{f.com>0?"−"+fmt(f.com)+" ("+(f.pos>0?(f.com/f.pos*100).toFixed(1):0)+"%)":"—"}</td><td style={{color:"var(--accent2)",fontWeight:600}}>{fmt(f.gPos)}</td></tr>
             ))}</tbody>
           </table></div>
         </div>
@@ -809,7 +830,7 @@ function Dashboard({data,recargar=null}){
             const ce=costoDeVentas(data,vm,m);const cost=ce.costo;
             const gm=gastosMes.filter(g=>g.maquinaId===m.id).reduce((s,g)=>s+(g.monto||0),0);
             const gr=movRep.filter(r=>r.maquinaId===m.id).reduce((s,r)=>s+(r.cantidad||0)*(r.costoUnitario||0),0);
-            const rent=ing-cost-(m.alquiler||0)-gm-gr-(comPOS[m.id]?.comision||0);
+            const rent=ing-cost-(m.alquiler||0)-gm-gr-(comPOS[m.id]?.comision||0)-(comPOS[m.id]?.mensual||0);
             return(<tr key={m.id}><td><strong>{m.nombre}</strong></td><td style={{color:"var(--muted)",fontSize:11}}>{m.ubicacion}</td><td>{fmt(ing)}</td><td style={{color:"var(--red)"}}>{fmt(m.alquiler)}</td><td style={{color:"var(--red)"}}>{gm+gr+(comPOS[m.id]?.comision||0)>0?fmt(gm+gr+(comPOS[m.id]?.comision||0)):"—"}</td><td><span className={`badge ${rent>=0?"green":"red"}`}>{fmt(rent)}</span></td></tr>);
           })}</tbody>
         </table></div>
@@ -1332,19 +1353,19 @@ function DepositoPOS({data}){
   useEffect(()=>{let vivo=true;setCargando(true);setError("");
     cargarPagosAtento(desde,hasta).then(r=>{if(vivo){setTrans(r);setCargando(false);}}).catch(e=>{if(vivo){setError(e.message||"No se pudieron cargar las ventas");setTrans([]);setCargando(false);}});
     return()=>{vivo=false;};},[desde,hasta,(data.ventasAtento||[]).length]);
-  const tasaDe=(id)=>+(maqsPOS.find(m=>m.id===id)?.comisionPos)||0;
+  const tarPrincDep=leerTarifaPOS();
   const sel=trans.filter(t=>esPagoElectronico(t.pago)&&maqsPOS.some(m=>m.id===t.maquinaId)&&(maqF==="todas"||t.maquinaId===maqF));
   const esQR=(t)=>/qr|yape|plin/i.test(t.pago+" "+t.tecnologia);
   const dias={};
   sel.forEach(t=>{
     const d=(dias[t.fecha]=dias[t.fecha]||{fecha:t.fecha,tarjeta:0,qr:0,n:0,comision:0});
     if(esQR(t))d.qr+=t.valor;else d.tarjeta+=t.valor;
-    d.n++;d.comision+=t.valor*tasaDe(t.maquinaId)/100;
+    d.n++;d.comision+=comisionOp(t.valor,tarifaPOS(maqsPOS.find(m=>m.id===t.maquinaId)));
   });
   const filas=Object.values(dias).sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(d=>({...d,bruto:d.tarjeta+d.qr,neto:d.tarjeta+d.qr-d.comision}));
   const tot=filas.reduce((a,d)=>({tarjeta:a.tarjeta+d.tarjeta,qr:a.qr+d.qr,bruto:a.bruto+d.bruto,comision:a.comision+d.comision,neto:a.neto+d.neto,n:a.n+d.n}),{tarjeta:0,qr:0,bruto:0,comision:0,neto:0,n:0});
   const porMaq=maqsPOS.filter(m=>maqF==="todas"||m.id===maqF).map(m=>{
-    const ts=sel.filter(t=>t.maquinaId===m.id);const b=ts.reduce((s,t)=>s+t.valor,0);const c=b*(+m.comisionPos||0)/100;
+    const ts=sel.filter(t=>t.maquinaId===m.id);const b=ts.reduce((s,t)=>s+t.valor,0);const c=ts.reduce((s2,t)=>s2+comisionOp(t.valor,tarifaPOS(m)),0);
     return{m,n:ts.length,bruto:b,comision:c,neto:b-c};
   });
   const efectivo=trans.filter(t=>!esPagoElectronico(t.pago)&&(maqF==="todas"||t.maquinaId===maqF)).reduce((s,t)=>s+t.valor,0);
@@ -1359,7 +1380,7 @@ function DepositoPOS({data}){
       <div className="filtro-bar" style={{flexWrap:"wrap",gap:8}}>
         <span className="filtro-label">Del</span><input type="date" value={desde} max={hasta} onChange={e=>setDesde(e.target.value)}/>
         <span className="filtro-label">al</span><input type="date" value={hasta} min={desde} onChange={e=>setHasta(e.target.value)}/>
-        <select value={maqF} onChange={e=>setMaqF(e.target.value)}><option value="todas">Todas las máquinas con POS</option>{maqsPOS.map(m=><option key={m.id} value={m.id}>{m.nombre} ({+m.comisionPos||0}%)</option>)}</select>
+        <select value={maqF} onChange={e=>setMaqF(e.target.value)}><option value="todas">Todas las máquinas con POS</option>{maqsPOS.map(m=><option key={m.id} value={m.id}>{m.nombre}</option>)}</select>
         <button className="btn btn-secondary btn-sm" onClick={csv} disabled={!filas.length}>⬇ Excel (CSV)</button>
       </div>
       {error&&<div className="alert-box">{error}</div>}
@@ -1383,7 +1404,7 @@ function DepositoPOS({data}){
         <div className="section-header"><h3>Por máquina</h3></div>
         <div className="table-wrap"><table>
           <thead><tr><th>Máquina</th><th>Comisión %</th><th>Operaciones</th><th>Total</th><th>Comisión</th><th>A depositar</th></tr></thead>
-          <tbody>{porMaq.map(r=>(<tr key={r.m.id}><td><strong>{r.m.nombre}</strong></td><td>{+r.m.comisionPos||0}%</td><td>{r.n}</td><td>{fm(r.bruto)}</td><td style={{color:"var(--red)"}}>-{fm(r.comision)}</td><td><strong>{fm(r.neto)}</strong></td></tr>))}</tbody>
+          <tbody>{porMaq.map(r=>(<tr key={r.m.id}><td><strong>{r.m.nombre}</strong></td><td>{tarifaPOS(r.m).tasa}% + S/ {tarifaPOS(r.m).fijo.toFixed(2)}</td><td>{r.n}</td><td>{fm(r.bruto)}</td><td style={{color:"var(--red)"}}>-{fm(r.comision)}</td><td><strong>{fm(r.neto)}</strong></td></tr>))}</tbody>
         </table></div>
       </div>
       <div style={{fontSize:11,color:"var(--muted)",marginTop:10}}>Se calcula con las ventas aceptadas importadas de Atento, por fecha de venta. Tarjeta y QR/Yape pagan comisión; efectivo no. Si el POS deposita en otro día, compara por fecha de venta.</div>
@@ -1440,7 +1461,7 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
     const gm=gastosMes.filter(g=>g.maquinaId===m.id).reduce((s,g)=>s+(g.monto||0),0);
     const rp=movRep.filter(r=>r.maquinaId===m.id).reduce((s,r)=>s+(r.cantidad||0)*(r.costoUnitario||0),0);
     const dvm=devMesR.filter(d=>d.maquinaId===m.id).reduce((t,d)=>t+(d.monto||0),0);
-    const u=ing-costoDeVentas(data,vm,m).costo-(m.alquiler||0)-gm-rp-dvm-(comPOS[m.id]?.comision||0);
+    const u=ing-costoDeVentas(data,vm,m).costo-(m.alquiler||0)-gm-rp-dvm-(comPOS[m.id]?.comision||0)-(comPOS[m.id]?.mensual||0);
     const nivel=calificarRentabilidad(u,ing,uOk,minimoEf,new Set(vm.map(v=>v.fecha)).size).nivel;
     return{m,u,mg:ing>0?u/ing:-Infinity,nivel};
   });
@@ -1498,8 +1519,9 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
         const gm=gastosMes.filter(g=>g.maquinaId===m.id).reduce((s,g)=>s+(g.monto||0),0);
         const rep=movRep.filter(r=>r.maquinaId===m.id).reduce((s,r)=>s+(r.cantidad||0)*(r.costoUnitario||0),0);
         const com=comPOS[m.id]?.comision||0;
+        const mens=comPOS[m.id]?.mensual||0;
         const dv=devMesR.filter(d=>d.maquinaId===m.id).reduce((t,d)=>t+(d.monto||0),0);
-        const util=ing-cost-(m.alquiler||0)-gm-rep-dv-com;
+        const util=ing-cost-(m.alquiler||0)-gm-rep-dv-com-mens;
         const diasVentas=new Set(vm.map(v=>v.fecha)).size;
         const cal=calificarRentabilidad(util,ing,uOk,minimoEf,diasVentas);
         const roi=cal.margen.toFixed(1);
@@ -1514,7 +1536,7 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
               <span className={`badge ${cal.badge}`}>Margen: {roi}%</span>
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:8,marginBottom:8}}>
-              {[["Ingresos",fmt(ing),"var(--green)"],["Costo prod."+(ce.ingS>0?" (estimado)":""),fmt(cost),"var(--muted)",ce.ingS>0?"real "+fmt(ce.costoR)+" + estimado "+fmt(ce.costoE):""],["Alquiler",fmt(m.alquiler),"var(--red)"],["Gastos extras",fmt(gm),"var(--red)"],["Repuestos",fmt(rep),"var(--red)"],...(dv>0?[["Devoluciones a clientes",fmt(dv),"var(--red)"]]:[]),...(m.conPos?[["Comisión POS ("+(+m.comisionPos||0)+"%)",fmt(com),"var(--red)"]]:[]),["Utilidad",fmt(util),util>=0?"var(--green)":"var(--red)"]].map(([l,v,c,sub])=>(
+              {[["Ingresos",fmt(ing),"var(--green)"],["Costo prod."+(ce.ingS>0?" (estimado)":""),fmt(cost),"var(--muted)",ce.ingS>0?"real "+fmt(ce.costoR)+" + estimado "+fmt(ce.costoE):""],["Alquiler",fmt(m.alquiler),"var(--red)"],["Gastos extras",fmt(gm),"var(--red)"],["Repuestos",fmt(rep),"var(--red)"],...(dv>0?[["Devoluciones a clientes",fmt(dv),"var(--red)"]]:[]),...(m.conPos?[["Comisión POS"+(ing>0?" ("+(com/Math.max(1,comPOS[m.id]?.bruto||1)*100).toFixed(1)+"% de lo cobrado con POS)":""),fmt(com),"var(--red)"],["Alquiler de POS",fmt(mens),"var(--red)"]]:[]),["Utilidad",fmt(util),util>=0?"var(--green)":"var(--red)"]].map(([l,v,c,sub])=>(
                 <div key={l} style={{background:"rgba(0,0,0,.2)",padding:"7px 10px",borderRadius:8}}>
                   <div style={{fontSize:9,color:"var(--muted)",marginBottom:2,textTransform:"uppercase"}}>{l}</div>
                   <div style={{fontSize:13,fontWeight:700,color:c}}>{v}</div>
@@ -1953,7 +1975,7 @@ function generarRecomendaciones(data,mes,comPOS,movRep){
     const dvs=(data.devolucionesClientes||[]).filter(d=>d.maquinaId===m.id&&d.fecha?.startsWith(mes));
     const dv=dvs.reduce((s,d)=>s+(d.monto||0),0);
     const pos=comPOS[m.id]||{efectivo:0,bruto:0,comision:0};
-    const util=ing-ce.costo-(m.alquiler||0)-gm-rp-dv-pos.comision;
+    const util=ing-ce.costo-(m.alquiler||0)-gm-rp-dv-pos.comision-(pos.mensual||0);
     const dias=new Set(vm.map(v=>v.fecha)).size;
     const cal=calificarRentabilidad(util,ing,uOk,uOk.minimo*factorMes,dias);
     const alq=+m.alquiler||0;
@@ -2024,7 +2046,7 @@ function generarRecomendaciones(data,mes,comPOS,movRep){
     // 9. Recuperación de la inversión
     const inv=+m.costoInversion||0;
     if(inv>0&&ing>0){
-      const utilMes=factorMes<1?((ing-ce.costo-pos.comision)/factorMes)-alq-(gm+rp+dv)/factorMes:util;
+      const utilMes=factorMes<1?((ing-ce.costo-pos.comision)/factorMes)-alq-(pos.mensual||0)-(gm+rp+dv)/factorMes:util;
       if(utilMes>0&&inv/utilMes>24)add("inversion_lenta","revisar","La inversión tardaría "+(inv/utilMes).toFixed(0)+" meses en recuperarse","Inversión "+fmt(inv)+" con utilidad mensual de "+fmt(utilMes)+".","Busca subir ventas o bajar costos; si no mejora, evalúa mover la máquina a un lugar con más tráfico.");
       else if(utilMes<=0)add("inversion_lenta","accion","La inversión no se está recuperando","Inversión "+fmt(inv)+" y utilidad del mes de "+fmt(utilMes)+".","Corrige la rentabilidad de esta máquina o evalúa reubicarla.");
     }
@@ -2110,6 +2132,303 @@ function Recomendaciones({data,save,sesionUsuario=null}){
           <div>• <strong>Datos:</strong> costos estimados, POS casi sin uso o falta la fecha de última recarga.</div>
         </div>
       </details>
+    </div>
+  );
+}
+
+// ─── Contratos POS (Niubiz): tarifas editables que usan la comisión, el alquiler del POS y la conciliación ───
+function ContratosPOS({data,save,del}){
+  const EFc={nombre:"",proveedor:"Niubiz",idAfiliacion:"",fechaFirma:"",tasaNacional:"3.45",tasaForaneaVisa:"3.99",tasaForaneaMc:"4.13",fijoOperacion:"0.15",alquilerMensual:"63.50",igv:"18",principal:false,activo:true,notas:""};
+  const [modal,setModal]=useState(false);
+  const [editando,setEditando]=useState(null);
+  const [form,setForm]=useState(EFc);
+  const [confirmDel,setConfirmDel]=useState(null);
+  const contratos=(data.contratosPos||[]).slice().sort((a,b)=>(b.principal?1:0)-(a.principal?1:0)||String(a.nombre).localeCompare(String(b.nombre)));
+  const principal=contratos.find(c=>c.principal)||contratos[0];
+  const maqsDe=(c)=>(data.maquinas||[]).filter(m=>m.conPos&&(m.contratoPosId?m.contratoPosId===c.id:principal&&principal.id===c.id));
+  const abrir=(c)=>{
+    setEditando(c||null);
+    setForm(c?{nombre:c.nombre||"",proveedor:c.proveedor||"",idAfiliacion:c.idAfiliacion||"",fechaFirma:c.fechaFirma||"",tasaNacional:String(c.tasaNacional??""),tasaForaneaVisa:String(c.tasaForaneaVisa??""),tasaForaneaMc:String(c.tasaForaneaMc??""),fijoOperacion:String(c.fijoOperacion??""),alquilerMensual:String(c.alquilerMensual??""),igv:String(c.igv??18),principal:!!c.principal,activo:c.activo!==false,notas:c.notas||""}:{...EFc,principal:contratos.length===0});
+    setModal(true);
+  };
+  const guardar=async()=>{
+    if(!form.nombre.trim()){alert("Ponle un nombre al contrato.");return;}
+    const n=(v)=>v===""||v==null?0:+v;
+    const id=editando?editando.id:uid();
+    const obj={id,nombre:form.nombre.trim(),proveedor:form.proveedor.trim(),idAfiliacion:form.idAfiliacion.trim(),fechaFirma:form.fechaFirma||null,tasaNacional:n(form.tasaNacional),tasaForaneaVisa:n(form.tasaForaneaVisa),tasaForaneaMc:n(form.tasaForaneaMc),fijoOperacion:n(form.fijoOperacion),alquilerMensual:n(form.alquilerMensual),igv:n(form.igv),principal:!!form.principal,activo:!!form.activo,notas:form.notas};
+    if(obj.principal)for(const c of contratos){if(c.id!==id&&c.principal)await save("contratosPos",c.id,{...c,principal:false});}
+    await save("contratosPos",id,obj);
+    notificar("Contrato guardado");setModal(false);setEditando(null);
+  };
+  const eliminar=async(c)=>{
+    if(maqsDe(c).length>0){alert("Este contrato lo usan "+maqsDe(c).length+" máquina(s). Asígnales otro contrato antes de eliminarlo.");return;}
+    if(c.principal&&contratos.length>1){alert("Es el contrato principal. Marca otro como principal antes de eliminarlo.");return;}
+    await del("contratosPos",c.id);
+  };
+  const F=(k,v)=>setForm({...form,[k]:v});
+  return(
+    <div>
+      <div className="section">
+        <div className="section-header"><h3>Contratos del POS</h3><button className="btn btn-primary btn-sm" onClick={()=>abrir(null)}><Icon name="plus" size={13}/> Nuevo contrato</button></div>
+        <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:12}}>
+          Aquí están las tarifas del contrato con el proveedor del POS. Con estos datos el sistema calcula la comisión por cada venta con tarjeta o QR, el alquiler mensual del POS (en el Dashboard y Rentabilidad) y verifica los cobros en la Conciliación Niubiz. Si el contrato cambia, edítalo aquí. Las tarifas son <strong>sin IGV</strong>.
+          El contrato <strong>principal</strong> se usa en todas las máquinas con POS, salvo que a una máquina le asignes otro en Máquinas → Editar.
+        </div>
+        {contratos.length===0?<div style={{padding:24,textAlign:"center",color:"var(--muted)",fontSize:13}}>Aún no hay contratos. Crea el primero con «Nuevo contrato».</div>
+        :<div className="table-wrap"><table>
+          <thead><tr><th>Contrato</th><th>N° afiliación</th><th>Comisión nacional</th><th>Foránea (VISA / MC)</th><th>Fijo por operación</th><th>Alquiler POS / mes</th><th>IGV</th><th>Máquinas</th><th></th></tr></thead>
+          <tbody>{contratos.map(c=>(
+            <tr key={c.id} style={{opacity:c.activo===false?.5:1}}>
+              <td><strong>{c.nombre}</strong>{c.principal&&<span className="badge green" style={{marginLeft:6}}>Principal</span>}{c.activo===false&&<span className="badge" style={{marginLeft:6}}>Inactivo</span>}<div style={{fontSize:11,color:"var(--muted)"}}>{c.proveedor}{c.fechaFirma?" · firmado "+c.fechaFirma:""}</div></td>
+              <td>{c.idAfiliacion||"—"}</td><td>{c.tasaNacional}%</td><td>{c.tasaForaneaVisa}% / {c.tasaForaneaMc}%</td><td>{fmt(c.fijoOperacion)}</td><td>{fmt(c.alquilerMensual)}</td><td>{c.igv}%</td>
+              <td>{maqsDe(c).length}</td>
+              <td style={{whiteSpace:"nowrap"}}><button className="btn btn-secondary btn-sm" onClick={()=>abrir(c)}><Icon name="edit" size={12}/> Editar</button> <button className="btn btn-danger btn-sm" onClick={()=>setConfirmDel(c)}><Icon name="trash" size={12}/></button></td>
+            </tr>))}</tbody>
+        </table></div>}
+        {principal&&<div style={{fontSize:12,color:"var(--muted)",marginTop:10,lineHeight:1.6}}>
+          Ejemplo con el contrato principal: una venta de S/ 3.00 paga {fmt(3*principal.tasaNacional/100+principal.fijoOperacion)} de comisión ({principal.tasaNacional}% + {fmt(principal.fijoOperacion)}) más IGV, y cada terminal con POS paga {fmt(principal.alquilerMensual*(1+principal.igv/100))} al mes (alquiler {fmt(principal.alquilerMensual)} + IGV).
+        </div>}
+        {contratos.some(c=>c.notas)&&<div style={{marginTop:12}}>{contratos.filter(c=>c.notas).map(c=><div key={c.id} style={{fontSize:11,color:"var(--muted)",marginBottom:6}}><strong>{c.nombre}:</strong> {c.notas}</div>)}</div>}
+      </div>
+      {modal&&<div className="modal-overlay"><div className="modal" style={{maxWidth:640,width:"96%",maxHeight:"92vh",overflowY:"auto"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}}><h3 style={{margin:0}}>{editando?"Editar contrato":"Nuevo contrato"}</h3><CloseBtn onClick={()=>{setModal(false);setEditando(null);}}/></div>
+        <div className="form-row">
+          <div className="form-group"><label>Nombre del contrato</label><input value={form.nombre} onChange={e=>F("nombre",e.target.value)} placeholder="Ej.: Niubiz – VEND GAMATIC"/></div>
+          <div className="form-group"><label>Proveedor</label><input value={form.proveedor} onChange={e=>F("proveedor",e.target.value)}/></div>
+        </div>
+        <div className="form-row">
+          <div className="form-group"><label>N° de afiliación / oportunidad</label><input value={form.idAfiliacion} onChange={e=>F("idAfiliacion",e.target.value)}/></div>
+          <div className="form-group"><label>Fecha de firma</label><input type="date" value={form.fechaFirma||""} onChange={e=>F("fechaFirma",e.target.value)}/></div>
+        </div>
+        <div style={{fontSize:11,color:"var(--accent)",fontWeight:700,margin:"4px 0 8px"}}>TARIFAS (sin IGV)</div>
+        <div className="form-row">
+          <div className="form-group"><label>Comisión nacional (%)</label><input type="number" step="0.01" min="0" value={form.tasaNacional} onChange={e=>F("tasaNacional",e.target.value)}/></div>
+          <div className="form-group"><label>Fijo por operación (S/)</label><input type="number" step="0.01" min="0" value={form.fijoOperacion} onChange={e=>F("fijoOperacion",e.target.value)}/></div>
+        </div>
+        <div className="form-row">
+          <div className="form-group"><label>Foránea VISA / UPI (%)</label><input type="number" step="0.01" min="0" value={form.tasaForaneaVisa} onChange={e=>F("tasaForaneaVisa",e.target.value)}/></div>
+          <div className="form-group"><label>Foránea MC (%)</label><input type="number" step="0.01" min="0" value={form.tasaForaneaMc} onChange={e=>F("tasaForaneaMc",e.target.value)}/></div>
+        </div>
+        <div className="form-row">
+          <div className="form-group"><label>Alquiler mensual por terminal (S/)</label><input type="number" step="0.01" min="0" value={form.alquilerMensual} onChange={e=>F("alquilerMensual",e.target.value)}/></div>
+          <div className="form-group"><label>IGV (%)</label><input type="number" step="1" min="0" value={form.igv} onChange={e=>F("igv",e.target.value)}/></div>
+        </div>
+        <div className="form-group"><label>Notas</label><textarea rows={3} value={form.notas} onChange={e=>F("notas",e.target.value)} style={{width:"100%",boxSizing:"border-box",padding:"9px 12px",background:"#ffffff",border:"1px solid rgba(245,158,11,.3)",borderRadius:8,color:"var(--text)",fontSize:14,fontFamily:"'DM Sans',sans-serif",outline:"none",resize:"vertical"}}/></div>
+        <div style={{display:"flex",gap:18,flexWrap:"wrap",fontSize:13,marginBottom:6}}>
+          <label style={{display:"flex",gap:6,alignItems:"center"}}><input type="checkbox" checked={form.principal} onChange={e=>F("principal",e.target.checked)}/> Contrato principal (se usa en todas las máquinas con POS)</label>
+          <label style={{display:"flex",gap:6,alignItems:"center"}}><input type="checkbox" checked={form.activo} onChange={e=>F("activo",e.target.checked)}/> Vigente</label>
+        </div>
+        <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>{setModal(false);setEditando(null);}}>Cancelar</button><button className="btn btn-primary" onClick={guardar}>Guardar</button></div>
+      </div></div>}
+      {confirmDel&&<ConfirmDelete texto={'¿Eliminar el contrato "'+confirmDel.nombre+'"?'} onConfirm={()=>{eliminar(confirmDel);setConfirmDel(null);}} onCancel={()=>setConfirmDel(null)}/>}
+    </div>
+  );
+}
+
+// ─── Conciliación Niubiz: compara el reporte «Mis depósitos» de Niubiz con las ventas con POS del sistema ───
+let _xlsxPromesa=null;
+function cargarXLSX(){
+  if(window.XLSX)return Promise.resolve(window.XLSX);
+  if(_xlsxPromesa)return _xlsxPromesa;
+  _xlsxPromesa=new Promise((ok,fail)=>{
+    const s=document.createElement("script");
+    s.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    s.onload=()=>window.XLSX?ok(window.XLSX):fail(new Error("No se pudo cargar el lector de Excel"));
+    s.onerror=()=>{_xlsxPromesa=null;fail(new Error("No se pudo cargar el lector de Excel (revisa tu internet)"));};
+    document.head.appendChild(s);
+  });
+  return _xlsxPromesa;
+}
+// Lee el reporte de Niubiz (xlsx/csv) y devuelve {ops, cargos, periodo}
+async function leerReporteNiubiz(file){
+  const X=await cargarXLSX();
+  const wb=X.read(await file.arrayBuffer(),{type:"array"});
+  const filas=X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:""});
+  const hi=filas.findIndex(f=>f.some(c=>String(c).trim()==="Fecha y Hora de Operación"));
+  if(hi<0)throw new Error("No parece un reporte «Mis depósitos» de Niubiz (no encontré la columna «Fecha y Hora de Operación»).");
+  const cab=filas[hi].map(c=>String(c).trim());
+  const col=(n)=>cab.indexOf(n);
+  const I={com:col("Cód. Comercio"),fh:col("Fecha y Hora de Operación"),dep:col("Fecha de depósito"),tipo:col("Tipo de Operación"),tarj:col("Tarjeta"),ttar:col("Tipo de Tarjeta"),orig:col("Origen Tarjeta"),marca:col("Marca de Tarjeta"),imp:col("Importe de Operación"),ctot:col("Comisión Total"),cnb:col("Comisión Niubiz"),igv:col("IGV"),sum:col("Suma Depositada"),term:col("N° Serie Terminal"),aut:col("Código Autorización"),nombre:col("Nombre Comercial")};
+  ["com","fh","tipo","imp","ctot","sum"].forEach(k=>{if(I[k]<0)throw new Error("Falta una columna esperada en el reporte de Niubiz.");});
+  const num=(v)=>{const n=parseFloat(String(v).replace(",","."));return isNaN(n)?0:n;};
+  const ops=[],cargos=[];
+  filas.slice(hi+1).forEach((f,i)=>{
+    const tipo=String(f[I.tipo]||"").trim();if(!tipo)return;
+    const fh=String(f[I.fh]||"").trim();const m=fh.match(/^(\d{2})[-/](\d{2})[-/](\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    const fecha=m?m[3]+"-"+m[2]+"-"+m[1]:"";const hora=m&&m[4]?m[4]+":"+m[5]:"";
+    const r={item:i+1,comercio:String(f[I.com]||"").trim(),fecha,hora,tipo,tarjeta:String(f[I.tarj]||"").trim(),tipoTarjeta:String(f[I.ttar]||"").trim(),origen:String(f[I.orig]||"").trim().toUpperCase(),marca:String(f[I.marca]||"").trim(),
+      importe:num(f[I.imp]),comision:-num(f[I.ctot]),igv:-num(f[I.igv]),depositado:num(f[I.sum]),terminal:String(f[I.term]||"").replace(/\.0$/,""),aut:String(f[I.aut]||"").trim(),fechaDep:String(f[I.dep]||"").trim()};
+    if(/^venta/i.test(tipo))ops.push(r);else cargos.push(r);
+  });
+  const hdr=(k)=>{const f=filas.slice(0,hi).find(x=>String(x[0]).startsWith(k));return f?String(f[1]):"";};
+  return{ops,cargos,periodo:{desde:hdr("Fecha de abono desde"),hasta:hdr("Fecha de abono hasta")}};
+}
+function ConciliacionNiubiz({data}){
+  const [rep,setRep]=useState(null);
+  const [nombreArch,setNombreArch]=useState("");
+  const [error,setError]=useState("");
+  const [leyendo,setLeyendo]=useState(false);
+  const [atento,setAtento]=useState(null);
+  const [filtro,setFiltro]=useState("dif");
+  const [maqF,setMaqF]=useState("todas");
+  const tarifa0=leerTarifaPOS();
+  const subir=async(e)=>{
+    const f=e.target.files?.[0];e.target.value="";if(!f)return;
+    setError("");setLeyendo(true);setAtento(null);
+    try{const r=await leerReporteNiubiz(f);if(!r.ops.length)throw new Error("El reporte no trae operaciones de venta.");setRep(r);setNombreArch(f.name);}
+    catch(err){setError(err.message||"No se pudo leer el archivo");setRep(null);}
+    setLeyendo(false);
+  };
+  const fechas=rep?rep.ops.map(o=>o.fecha).filter(Boolean).sort():[];
+  const fMin=fechas[0],fMax=fechas[fechas.length-1];
+  useEffect(()=>{
+    if(!rep||!fMin)return;let vivo=true;setAtento(null);
+    cargarPagosAtento(fMin,fMax).then(r=>{if(vivo)setAtento(r);}).catch(()=>{if(vivo)setAtento([]);});
+    return()=>{vivo=false;};
+  },[rep,fMin,fMax]);
+  // Código de comercio → máquina (lo trae cada reporte de Atento)
+  const maqPorComercio={};
+  (data.ventasAtento||[]).forEach(v=>{if(v.comercio&&v.maquinaId&&!maqPorComercio[String(v.comercio).trim()])maqPorComercio[String(v.comercio).trim()]=v.maquinaId;});
+  const maqDe=(id)=>(data.maquinas||[]).find(m=>m.id===id);
+  const nombreMaq=(com)=>{const m=maqDe(maqPorComercio[com]);return m?String(m.nombre).trim():"Comercio "+com;};
+  const res=useMemo(()=>{
+    if(!rep||!atento)return null;
+    const mins=(h)=>{const p=String(h||"").split(":");return p.length>=2?(+p[0])*60+(+p[1]):null;};
+    const diasConAtento=new Set(atento.map(t=>t.maquinaId+"|"+t.fecha));
+    const pool={};
+    atento.filter(t=>esPagoElectronico(t.pago)).forEach(t=>{(pool[t.maquinaId+"|"+t.fecha]=pool[t.maquinaId+"|"+t.fecha]||[]).push({...t,usada:false});});
+    const filas=rep.ops.map(o=>{
+      const mid=maqPorComercio[o.comercio]||null;
+      const m=maqDe(mid);
+      // Contrato: nacional 3.45% (VISA/MC/UPI); foránea 3.99% VISA/UPI y 4.13% MC; más S/ 0.15 por operación (sin IGV)
+      const tarifa=tarifaPOS(m||{conPos:true});
+      const tasaOp=(!o.origen||o.origen==="N")?tarifa.tasa:(o.marca==="MC"?tarifa.tasaForaneaMc:tarifa.tasaForaneaVisa);
+      const pactada=Math.round((o.importe*tasaOp/100+tarifa.fijo)*100)/100;
+      const sistema=comisionOp(o.importe,tarifa);
+      let estado="soloNiubiz";
+      if(!mid)estado="sinMaquina";
+      else if(!diasConAtento.has(mid+"|"+o.fecha))estado="sinAtento";
+      else{
+        const lst=pool[mid+"|"+o.fecha]||[];const mo=mins(o.hora);
+        let best=null,bd=1e9;
+        lst.forEach(t=>{if(t.usada||Math.abs(t.valor-o.importe)>0.011)return;const mt=mins(t.hora);const d=(mo==null||mt==null)?0:Math.abs(mt-mo);if(d<=10&&d<bd){best=t;bd=d;}});
+        if(best){best.usada=true;estado="ok";}
+      }
+      const difCom=o.comision-pactada;
+      const igvAlto=o.igv>o.comision*tarifa.igv/100+0.011;
+      const depDistinto=Math.abs(o.depositado-(o.importe-o.comision-o.igv))>0.011;
+      return{...o,mid,maquina:m?String(m.nombre).trim():"Comercio "+o.comercio,pactada,sistema,difCom,comDistinta:Math.abs(difCom)>0.011,igvAlto,depDistinto,costoReal:o.comision+o.igv,estado};
+    });
+    const soloAtento=[];
+    Object.entries(pool).forEach(([k,l])=>{
+      const [mid,fecha]=k.split("|");
+      if(!rep.ops.some(o=>maqPorComercio[o.comercio]===mid&&o.fecha===fecha))return; // día sin operaciones en el reporte: no se compara
+      l.filter(t=>!t.usada).forEach(t=>soloAtento.push({mid,fecha,hora:t.hora,valor:t.valor,pago:t.pago,maquina:String(maqDe(mid)?.nombre||mid).trim()}));
+    });
+    return{filas,soloAtento};
+  },[rep,atento,data.maquinas,data.ventasAtento,data.contratosPos]);
+  const exportar=()=>{
+    if(!res)return;
+    const rows=[["Ítem","Fecha","Hora","Máquina","Comercio","Terminal","Tarjeta","Tipo","Importe","Comisión Niubiz","IGV","Costo real (con IGV)","% real","Comisión según contrato","Diferencia","Estado"]];
+    res.filas.forEach(f=>rows.push([f.item,f.fecha,f.hora,f.maquina,f.comercio,f.terminal,f.tarjeta,f.tipoTarjeta,f.importe.toFixed(2),f.comision.toFixed(2),f.igv.toFixed(2),f.costoReal.toFixed(2),(f.importe?f.costoReal/f.importe*100:0).toFixed(2),f.pactada.toFixed(2),f.difCom.toFixed(2),ETQ_CONC[f.estado]+(f.comDistinta?" · Comisión distinta al contrato":"")+(f.igvAlto?" · IGV mayor al 18%":"")+(f.depDistinto?" · Depósito no cuadra":"")]));
+    res.soloAtento.forEach(a=>rows.push(["—",a.fecha,a.hora,a.maquina,"","","","",a.valor.toFixed(2),"","","","","","","Solo en Atento (no está en Niubiz)"]));
+    descargarCSV("conciliacion_niubiz_"+(fMin||"")+".csv",rows);
+  };
+  const ETQ_CONC={ok:"Coincide",soloNiubiz:"Solo en Niubiz",sinAtento:"Falta subir Atento de ese día",sinMaquina:"Comercio sin máquina"};
+  const filas=res?res.filas.filter(f=>(maqF==="todas"||f.comercio===maqF)&&(filtro==="todas"||(f.estado!=="ok"&&f.estado!=="sinAtento")||f.comDistinta||(filtro==="dif"&&false))):[];
+  const difs=res?res.filas.filter(f=>f.estado==="soloNiubiz"||f.estado==="sinMaquina"||f.comDistinta||f.igvAlto||f.depDistinto):[];
+  const lista=!res?[]:(filtro==="todas"?res.filas:difs).filter(f=>maqF==="todas"||f.comercio===maqF);
+  const T=res?res.filas.reduce((a,f)=>({n:a.n+1,imp:a.imp+f.importe,com:a.com+f.comision,igv:a.igv+f.igv,pact:a.pact+f.pactada,sis:a.sis+f.sistema}),{n:0,imp:0,com:0,igv:0,pact:0,sis:0}):null;
+  const cargosTot=rep?rep.cargos.reduce((s,c)=>s+c.depositado,0):0;
+  const mensual=rep?rep.cargos.filter(c=>/mensualidad/i.test(c.tipo)):[];
+  const traslados=rep?rep.cargos.filter(c=>/traslado/i.test(c.tipo)):[];
+  const porMaq={};
+  if(res)res.filas.forEach(f=>{const k=f.comercio;const r=(porMaq[k]=porMaq[k]||{comercio:k,maquina:f.maquina,n:0,imp:0,com:0,igv:0,pact:0,ok:0,solo:0,sinAt:0,dist:0});r.n++;r.imp+=f.importe;r.com+=f.comision;r.igv+=f.igv;r.pact+=f.pactada;if(f.estado==="ok")r.ok++;else if(f.estado==="soloNiubiz"||f.estado==="sinMaquina")r.solo++;else r.sinAt++;if(f.comDistinta||f.igvAlto||f.depDistinto)r.dist++;});
+  const filasMaq=Object.values(porMaq).sort((a,b)=>a.maquina.localeCompare(b.maquina,"es",{numeric:true}));
+  const bdg=(f)=>f.estado==="ok"?<span className="badge green">Coincide</span>:f.estado==="soloNiubiz"?<span className="badge red">Solo en Niubiz</span>:f.estado==="sinAtento"?<span className="badge amber">Falta Atento</span>:<span className="badge red">Sin máquina</span>;
+  return(
+    <div>
+      <div className="section">
+        <div className="section-header"><h3>Conciliación con Niubiz</h3></div>
+        <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:12}}>
+          Sube el reporte <strong>«Mis depósitos» (detalle)</strong> de Niubiz en Excel o CSV. El sistema lo cruza con las ventas con tarjeta/QR de Atento por máquina, fecha, hora (±10 min) y monto, y verifica cada cobro contra tu contrato con Niubiz (afiliación 651069989): comisión, IGV y monto depositado.
+        </div>
+        <label className="btn btn-primary" style={{display:"inline-block",cursor:"pointer"}}>
+          {leyendo?"Leyendo…":"📤 Subir reporte de Niubiz"}
+          <input type="file" accept=".xlsx,.xls,.csv" onChange={subir} disabled={leyendo} style={{display:"none"}}/>
+        </label>
+        {nombreArch&&<span style={{marginLeft:10,fontSize:12,color:"var(--muted)"}}>{nombreArch}{rep?.periodo?.desde?" · abonos del "+rep.periodo.desde+" al "+rep.periodo.hasta:""}</span>}
+        {error&&<div style={{marginTop:10,padding:"9px 12px",background:"rgba(239,68,68,.1)",border:"1px solid rgba(239,68,68,.3)",borderRadius:8,fontSize:12,color:"var(--red)"}}>⚠️ {error}</div>}
+        <div style={{marginTop:12,fontSize:12,color:"var(--muted)"}}>
+          Contrato aplicado: <strong>{tarifa0.nombre}</strong> — {tarifa0.tasa}% + S/ {tarifa0.fijo.toFixed(2)} por operación (sin IGV), alquiler S/ {tarifa0.mensual.toFixed(2)} al mes, IGV {tarifa0.igv}%. Para cambiarlo ve a <strong>Cobranzas → Contratos POS</strong>.
+        </div>
+      </div>
+      {rep&&!res&&<div style={{padding:24,textAlign:"center",color:"var(--muted)",fontSize:13}}>Cruzando con las ventas de Atento…</div>}
+      {res&&<>
+        <div className="cards">
+          <div className="card"><div className="card-label">Operaciones Niubiz</div><div className="card-value">{T.n}</div><div className="card-sub">{fmt(T.imp)} · {fMin===fMax?fMin:fMin+" al "+fMax}</div></div>
+          <div className="card"><div className="card-label">Costo real de cobrar con POS</div><div className="card-value red">{fmt(T.com+T.igv)}</div><div className="card-sub">comisión {fmt(T.com)} + IGV {fmt(T.igv)} · {T.imp>0?((T.com+T.igv)/T.imp*100).toFixed(1):0}% de lo vendido</div></div>
+          <div className="card"><div className="card-label">Según tu contrato</div><div className="card-value amber">{fmt(T.pact)}</div><div className="card-sub">{Math.abs(T.com-T.pact)<0.05?"✅ La comisión cobrada coincide":"Diferencia de "+fmt(T.com-T.pact)}</div></div>
+          <div className="card"><div className="card-label">Discrepancias</div><div className={"card-value "+(difs.length+res.soloAtento.length?"red":"green")}>{difs.length+res.soloAtento.length}</div><div className="card-sub">{res.filas.filter(f=>f.estado==="soloNiubiz"||f.estado==="sinMaquina").length} solo Niubiz · {res.soloAtento.length} solo Atento · {res.filas.filter(f=>f.comDistinta).length} comisión · {res.filas.filter(f=>f.igvAlto).length} IGV · {res.filas.filter(f=>f.depDistinto).length} depósito</div></div>
+        </div>
+        {res.filas.some(f=>f.estado==="sinAtento")&&<div style={{padding:"9px 12px",background:"rgba(245,158,11,.1)",border:"1px solid rgba(245,158,11,.3)",borderRadius:8,fontSize:12,color:"var(--amber)",marginBottom:12}}>
+          📡 {res.filas.filter(f=>f.estado==="sinAtento").length} operación(es) son de máquinas y días <strong>sin reporte de Atento subido</strong>: no se pueden comparar hasta subirlo (no cuentan como discrepancia).
+        </div>}
+        <div className="section">
+          <div className="section-header"><h3>Resumen por máquina</h3></div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Máquina</th><th>Operaciones</th><th>Importe</th><th>Comisión</th><th>IGV</th><th>Costo real</th><th>% real</th><th>Dif. contrato</th><th>Coinciden</th><th>Solo Niubiz</th><th>Sin Atento</th></tr></thead>
+            <tbody>
+              {filasMaq.map(r=><tr key={r.comercio} style={{cursor:"pointer"}} onClick={()=>setMaqF(maqF===r.comercio?"todas":r.comercio)}>
+                <td><strong>{r.maquina}</strong></td><td>{r.n}</td><td>{fmt(r.imp)}</td><td>{fmt(r.com)}</td>
+                <td>{fmt(r.igv)}</td><td>{fmt(r.com+r.igv)}</td><td>{r.imp>0?((r.com+r.igv)/r.imp*100).toFixed(1):0}%</td><td style={{color:Math.abs(r.com-r.pact)>0.05?"var(--red)":"var(--green)"}}>{Math.abs(r.com-r.pact)>0.05?fmt(r.com-r.pact):"✓"}</td>
+                <td>{r.ok}</td><td style={{color:r.solo?"var(--red)":"inherit"}}>{r.solo}</td><td style={{color:r.sinAt?"var(--amber)":"inherit"}}>{r.sinAt}</td>
+              </tr>)}
+            </tbody>
+          </table></div>
+        </div>
+        <div className="section">
+          <div className="section-header"><h3>Comparativo por operación</h3>
+            <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+              <button className={"btn btn-sm "+(filtro==="dif"?"btn-primary":"btn-secondary")} onClick={()=>setFiltro("dif")}>Solo discrepancias ({difs.length+res.soloAtento.length})</button>
+              <button className={"btn btn-sm "+(filtro==="todas"?"btn-primary":"btn-secondary")} onClick={()=>setFiltro("todas")}>Todas ({res.filas.length})</button>
+              {maqF!=="todas"&&<button className="btn btn-sm btn-secondary" onClick={()=>setMaqF("todas")}>✕ {nombreMaq(maqF)}</button>}
+              <button className="btn btn-sm btn-secondary" onClick={exportar}>⬇️ Excel (CSV)</button>
+            </div>
+          </div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Ítem</th><th>Fecha y hora</th><th>Máquina</th><th>Tarjeta</th><th>Importe</th><th>Comisión</th><th>IGV</th><th>Contrato</th><th>Dif.</th><th>Estado</th></tr></thead>
+            <tbody>
+              {lista.length===0&&<tr><td colSpan={10} style={{padding:24,textAlign:"center",color:"var(--muted)"}}>{filtro==="dif"?"🎉 Sin discrepancias en las operaciones comparables.":"Sin operaciones"}</td></tr>}
+              {lista.map(f=><tr key={f.item}>
+                <td>{f.item}</td><td>{f.fecha} {f.hora}</td><td><strong>{f.maquina}</strong></td>
+                <td style={{fontSize:11,color:"var(--muted)"}}>{f.tipoTarjeta} {f.tarjeta.slice(-4)}</td>
+                <td>{fmt(f.importe)}</td><td>{fmt(f.comision)}</td><td>{fmt(f.igv)}</td><td>{fmt(f.pactada)}</td>
+                <td style={{color:f.comDistinta?"var(--red)":"var(--muted)"}}>{f.comDistinta?(f.difCom>0?"+":"")+f.difCom.toFixed(2):"—"}</td>
+                <td>{bdg(f)}{f.comDistinta&&<span className="badge red" style={{marginLeft:4}}>Comisión distinta</span>}{f.igvAlto&&<span className="badge red" style={{marginLeft:4}}>IGV alto</span>}{f.depDistinto&&<span className="badge red" style={{marginLeft:4}}>Depósito no cuadra</span>}</td>
+              </tr>)}
+              {filtro==="dif"&&maqF==="todas"&&res.soloAtento.map((a,i)=><tr key={"a"+i}>
+                <td>—</td><td>{a.fecha} {a.hora}</td><td><strong>{a.maquina}</strong></td><td style={{fontSize:11,color:"var(--muted)"}}>{a.pago}</td>
+                <td>{fmt(a.valor)}</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
+                <td><span className="badge red">Solo en Atento</span></td>
+              </tr>)}
+            </tbody>
+          </table></div>
+          <div style={{fontSize:11,color:"var(--muted)",marginTop:8}}>«Solo en Atento» = ventas con tarjeta/QR que Atento registró y que no aparecen en este reporte; pueden estar en otro abono (el reporte es por fecha de abono) o no haberse cobrado.</div>
+        </div>
+        <div className="section">
+          <div className="section-header"><h3>Otros movimientos de Niubiz</h3></div>
+          {rep.cargos.length===0?<div style={{padding:16,color:"var(--muted)",fontSize:13}}>Sin otros movimientos.</div>:
+          <div className="table-wrap"><table>
+            <thead><tr><th>Fecha</th><th>Máquina</th><th>Movimiento</th><th>Importe</th><th>Depositado / descontado</th></tr></thead>
+            <tbody>{rep.cargos.sort((a,b)=>nombreMaq(a.comercio).localeCompare(nombreMaq(b.comercio),"es",{numeric:true})).map((c,i)=><tr key={i}><td>{c.fecha}</td><td><strong>{nombreMaq(c.comercio)}</strong></td><td>{c.tipo}</td><td>{fmt(c.importe)}{/mensualidad/i.test(c.tipo)&&(Math.abs(Math.abs(c.importe)-tarifa0.mensual)>0.011||Math.abs(Math.abs(c.igv)-tarifa0.mensual*tarifa0.igv/100)>0.011)&&<span className="badge red" style={{marginLeft:6}}>≠ contrato ({fmt(tarifa0.mensual)} + IGV)</span>}</td><td style={{color:c.depositado<0?"var(--red)":"var(--green)"}}>{fmt(c.depositado)}</td></tr>)}</tbody>
+          </table></div>}
+          <div style={{fontSize:12,color:"var(--muted)",marginTop:8,lineHeight:1.6}}>
+            Alquiler de POS: {mensual.length} cobro(s) por {fmt(-mensual.reduce((s,c)=>s+c.depositado,0))} (IGV incluido; contrato: S/ {tarifa0.mensual.toFixed(2)} + IGV por terminal). Traslados de deuda: neto {fmt(traslados.reduce((s,c)=>s+c.depositado,0))}. Total de otros movimientos: {fmt(cargosTot)}.
+            {(()=>{const cnt={};mensual.forEach(c=>{cnt[c.comercio]=(cnt[c.comercio]||0)+1;});const rep2=Object.entries(cnt).filter(([,n])=>n>1);const sinM=Object.keys(porMaq).filter(c=>!cnt[c]);return <>{rep2.length>0&&<div style={{color:"var(--red)"}}>⚠️ Mensualidad cobrada más de una vez: {rep2.map(([c])=>nombreMaq(c)).join(", ")}.</div>}{sinM.length>0&&<div>ℹ️ Sin mensualidad en este reporte: {sinM.map(c=>nombreMaq(c)).join(", ")}.</div>}</>;})()}
+          </div>
+        </div>
+      </>}
     </div>
   );
 }
@@ -2551,7 +2870,7 @@ function Proveedores({data,save,del,soloEditar=false}){
 // ─── MÁQUINAS ─────────────────────────────────────────────────────────────────
 function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
   const [modal,setModal]=useState(false);const [editando,setEditando]=useState(null);const [confirmDel,setConfirmDel]=useState(null);
-  const EF={nombre:"",ubicacion:"",alquiler:"",comercioAtento:"",conPos:false,comisionPos:String(COMISION_POS_DEFECTO),margenGanancia:"40",costoInversion:"",tipo:"expendedora",activa:true};const [form,setForm]=useState(EF);
+  const EF={nombre:"",ubicacion:"",alquiler:"",comercioAtento:"",conPos:false,comisionPos:String(COMISION_POS_DEFECTO),contratoPosId:"",margenGanancia:"40",costoInversion:"",tipo:"expendedora",activa:true};const [form,setForm]=useState(EF);
   const doSave=async()=>{
     if(!form.nombre||(form.activa&&!form.ubicacion))return;
     if(editando&&!!editando.activa!==!!form.activa&&!window.confirm("¿Estás seguro de que deseas cambiar la actividad de esta máquina de "+(editando.activa?"Trabajando":"Parada")+" a "+(form.activa?"Trabajando":"Parada")+"?"))return;
@@ -2562,8 +2881,8 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
       if((data.cafeteras||[]).some(c=>c.maquinaId===maqId))return;
       const cid=uid();await save("cafeteras",cid,{id:cid,nombre:String(form.nombre).trim(),ubicacion:form.ubicacion,maquinaId:maqId,insumosPendientes:true,margenGanancia:100,creadoEn:today()});
     };
-    if(editando)await save("maquinas",editando.id,{...editando,tipo:form.tipo||"expendedora",activa:!!form.activa,nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0});
-    else{const id=uid();await save("maquinas",id,{id,tipo:form.tipo||"expendedora",nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,activa:!!form.activa});if(quiereCafetera)await crearCafetera(id);}
+    if(editando)await save("maquinas",editando.id,{...editando,tipo:form.tipo||"expendedora",activa:!!form.activa,nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0});
+    else{const id=uid();await save("maquinas",id,{id,tipo:form.tipo||"expendedora",nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,activa:!!form.activa});if(quiereCafetera)await crearCafetera(id);}
     if(maqExistente&&quiereCafetera){
       const cafV=(data.cafeteras||[]).find(c=>c.maquinaId===maqExistente.id);
       if(cafV)await save("cafeteras",cafV.id,{...cafV,nombre:String(form.nombre).trim(),ubicacion:form.ubicacion});
@@ -2624,7 +2943,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
             <td><div onClick={()=>save("maquinas",m.id,{...m,conPos:!m.conPos,comisionPos:!m.conPos?(+m.comisionPos||COMISION_POS_DEFECTO):(+m.comisionPos||0)})} title="Toca para cambiar entre Con POS y Sin POS" style={{cursor:"pointer",display:"inline-block"}}>{m.conPos?<span className="badge blue">POS {+m.comisionPos||0}%</span>:<span className="badge" style={{opacity:.7}}>Sin POS</span>}</div></td>
             <td><div onClick={()=>setConfirmEstado(m)} style={{display:"inline-flex",alignItems:"center",gap:5,cursor:"pointer",padding:"3px 9px",borderRadius:20,fontSize:10,fontWeight:700,userSelect:"none",background:m.activa?"rgba(16,185,129,.15)":"rgba(239,68,68,.15)",color:m.activa?"var(--green)":"var(--red)"}}><span style={{width:6,height:6,borderRadius:"50%",background:m.activa?"var(--green)":"var(--red)",display:"inline-block"}}/>{m.activa?"Trabajando":"Parada"}</div></td>
             <td><div style={{display:"flex",gap:5}}>
-              <button className="btn btn-secondary btn-sm" onClick={()=>{setForm({nombre:m.nombre,ubicacion:m.ubicacion,alquiler:String(m.alquiler),comercioAtento:m.comercioAtento||"",conPos:!!m.conPos,comisionPos:String(m.comisionPos||COMISION_POS_DEFECTO),margenGanancia:String(m.margenGanancia!=null?m.margenGanancia:40),costoInversion:m.costoInversion?String(m.costoInversion):"",tipo:m.tipo||((data.cafeteras||[]).some(c=>c.maquinaId===m.id)?"cafetera":"expendedora"),activa:m.activa!==false});setEditando(m);setModal(true);}}><Icon name="edit" size={12}/> Editar</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>{setForm({nombre:m.nombre,ubicacion:m.ubicacion,alquiler:String(m.alquiler),comercioAtento:m.comercioAtento||"",conPos:!!m.conPos,comisionPos:String(m.comisionPos||COMISION_POS_DEFECTO),contratoPosId:m.contratoPosId||"",margenGanancia:String(m.margenGanancia!=null?m.margenGanancia:40),costoInversion:m.costoInversion?String(m.costoInversion):"",tipo:m.tipo||((data.cafeteras||[]).some(c=>c.maquinaId===m.id)?"cafetera":"expendedora"),activa:m.activa!==false});setEditando(m);setModal(true);}}><Icon name="edit" size={12}/> Editar</button>
               {!soloEditar&&<button className="btn btn-danger btn-sm" onClick={()=>setConfirmDel(m)}><Icon name="trash" size={12}/></button>}
             </div></td>
           </tr>))}</tbody>
@@ -2666,10 +2985,13 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
               <button key={l} type="button" className={`btn btn-sm ${!!form.conPos===v?"btn-primary":"btn-secondary"}`} onClick={()=>setForm({...form,conPos:v})}>{l}</button>
             ))}
           </div>
-          {form.conPos?<div style={{marginTop:8}}>
-            <label style={{fontSize:11}}>Comisión del POS (% por venta con tarjeta o QR)</label>
-            <input type="number" step="0.01" min="0" value={form.comisionPos} onChange={e=>setForm({...form,comisionPos:e.target.value})}/>
-            <div style={{fontSize:11,color:"var(--muted)",marginTop:4}}>Se descuenta de las ventas con tarjeta o QR. El efectivo no paga comisión.</div>
+          {form.conPos?<div style={{marginTop:8,fontSize:11,color:"var(--muted)",lineHeight:1.5}}>
+            <label style={{fontSize:11}}>Contrato del POS</label>
+            <select value={form.contratoPosId||""} onChange={e=>setForm({...form,contratoPosId:e.target.value})}>
+              <option value="">Contrato principal ({tarifaPOS(null).nombre})</option>
+              {(data.contratosPos||[]).filter(c=>c.activo!==false).map(c=><option key={c.id} value={c.id}>{c.nombre}</option>)}
+            </select>
+            <div style={{marginTop:4}}>Comisión: <strong>{tarifaPOS({conPos:true,contratoPosId:form.contratoPosId}).tasa}% + S/ {tarifaPOS({conPos:true,contratoPosId:form.contratoPosId}).fijo.toFixed(2)} por venta con tarjeta o QR</strong>, más alquiler del POS (S/ {tarifaPOS({conPos:true,contratoPosId:form.contratoPosId}).mensual.toFixed(2)} al mes) e IGV. Se edita en Cobranzas → Contratos POS. El efectivo no paga comisión.</div>
           </div>:<div style={{fontSize:11,color:"var(--muted)",marginTop:6}}>Sin comisión.</div>}
         </div>
         <div className="form-group"><label>Número de comercio Atento (opcional)</label>
@@ -9396,6 +9718,8 @@ const ADMIN_NAV=[
   {id:"fotosPorLeer",label:"Fotos por leer",icon:"camera"},
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
   {id:"depositoPos",label:"Depósito POS",icon:"money"},
+  {id:"conciliacionNiubiz",label:"Conciliación Niubiz",icon:"money"},
+  {id:"contratosPos",label:"Contratos POS",icon:"money"},
   {id:"ventas",label:"Ventas",icon:"chart"},
   {id:"cobranzas",label:"Cobranzas",icon:"money"},
   {id:"devolucionesClientes",label:"Devoluciones a clientes",icon:"money"},
@@ -9451,7 +9775,7 @@ const TITLES={
   gastos:"Gastos adicionales",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
-  historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
+  historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Conciliación Niubiz",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
 };
 const ROL_ICONO={admin:"🔐",abastecedor:"🔧",almacenero:"🏭",undefined:"👤"};
 const ROL_NOMBRE={admin:"Administrador",abastecedor:"Abastecedor",almacenero:"Almacenero"};
@@ -9466,7 +9790,7 @@ const GRUPOS=[
   {id:"g_movimientos",label:"Movimientos",icon:"transfer",hijos:[["traslados","Traslados"],["devoluciones","Devolución de productos"]]},
   {id:"g_ventas",label:"Ventas",icon:"chart",hijos:[["ventas","Ventas"],["ventasAtento","Importar Atento"],["reportes","Reportes"]]},
   {id:"g_fotos",label:"Fotos de recarga",icon:"camera",hijos:[["planograma","Foto de recarga"],["fotosPorLeer","Fotos por leer"],["historialPlanogramas","Historial de planogramas"]]},
-  {id:"g_cobranzas",label:"Cobranzas",icon:"money",hijos:[["cobranzas","Cobranzas"],["sencillo","Control de sencillo"],["depositoPos","Depósito POS"]]},
+  {id:"g_cobranzas",label:"Cobranzas",icon:"money",hijos:[["cobranzas","Cobranzas"],["sencillo","Control de sencillo"],["depositoPos","Depósito POS"],["conciliacionNiubiz","Conciliación Niubiz"],["contratosPos","Contratos POS"]]},
   {id:"g_cafeteras",label:"Cafeteras",icon:"coffee",hijos:[["cafeteras","Control"],["ventasCafeteras","Ventas"]]},
   {id:"g_equipo",label:"Equipo",icon:"users",hijos:[["gestionUsuarios","Personal y usuarios"],["gestionRoles","Roles y permisos"],["horario","Horario semanal"]]},
 ];
@@ -9517,6 +9841,7 @@ const idsPermitidos=(rol,rolId,roles)=>{
 
 export default function App(){
   const{data:dataBruta,save,saveMulti,del,syncing,pausePolling,resumePolling,loadAll}=useFirebase();
+  setContratosPos(dataBruta?.contratosPos); // las tarifas del contrato quedan disponibles para todos los cálculos de esta pantalla
   // Las máquinas paradas no aparecen en ninguna lista salvo en la pantalla Máquinas. Los registros históricos aún pueden resolver su nombre (find cae a la lista completa).
   const data=useMemo(()=>{
     if(!dataBruta||!Array.isArray(dataBruta.maquinas))return dataBruta;
@@ -9643,6 +9968,8 @@ export default function App(){
     case "historialPlanogramas": return <HistorialPlanogramas data={data}/>;
     case "lotes": return <LotesProveedores data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)} vistaInicial={vistaLotes}/>;
     case "depositoPos": return <DepositoPOS data={data}/>;
+    case "conciliacionNiubiz": return <ConciliacionNiubiz data={data}/>;
+    case "contratosPos": return <ContratosPOS data={data} save={saveWrapped} del={delWrapped}/>;
     case "repuestos": return <Repuestos data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)}/>;
     case "fotosPorLeer": return <FotosPorLeer data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} recargar={()=>loadAll(true)}/>;
     case "ventasAtento": return <VentasAtento data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} recargar={()=>loadAll(true)}/>;
