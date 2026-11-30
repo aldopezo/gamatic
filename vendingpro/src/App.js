@@ -316,6 +316,7 @@ const TABLE_MAP={
   recomendaciones:'recomendaciones',
   ingresosLote:'ingresos_lote',
   contratosPos:'contratos_pos',
+  niubizReportes:'niubiz_reportes',
   stockMaquina:'stock_maquina',
   sencillo:'sencillo',
   tickets:'tickets',
@@ -382,7 +383,7 @@ function useFirebase(){
       const tables=['productos','proveedores','maquinas','stock','traslados','ventas',
         'cobranzas','gastos','sugerencias','devoluciones','stock_maquina','sencillo',
         'tickets','productos_eco','personal','usuarios','listas_precios','cafeteras',
-        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos'];
+        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes'];
       // Supabase devuelve máx. 1000 filas por consulta: se pide por páginas para no perder ventas
       const traerTodo=async(t)=>{
         const cols=t==='ventas_atento'?COLS_ATENTO:'*';
@@ -411,14 +412,14 @@ function useFirebase(){
       const [productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,stockMaquina,sencillo,
         tickets,productosEco,personal,usuarios,listasPrecios,cafeteras,
-        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos]=results.map(r=>toCamel(r.data||[]));
+        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes]=results.map(r=>toCamel(r.data||[]));
 
       if(!mountedRef.current)return;
       const newData={
         productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,
         stockMaquina,sencillo,tickets,productosEco,personal,
-        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,
+        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,
         horario:horarioObj,
       };
       // Solo actualiza si los datos cambiaron — evita re-renders innecesarios que cierran modales
@@ -2248,7 +2249,8 @@ async function leerReporteNiubiz(file){
   if(hi<0)throw new Error("No parece un reporte «Mis depósitos» de Niubiz (no encontré la columna «Fecha y Hora de Operación»).");
   const cab=filas[hi].map(c=>String(c).trim());
   const col=(n)=>cab.indexOf(n);
-  const I={com:col("Cód. Comercio"),fh:col("Fecha y Hora de Operación"),dep:col("Fecha de depósito"),tipo:col("Tipo de Operación"),tarj:col("Tarjeta"),ttar:col("Tipo de Tarjeta"),orig:col("Origen Tarjeta"),marca:col("Marca de Tarjeta"),imp:col("Importe de Operación"),ctot:col("Comisión Total"),cnb:col("Comisión Niubiz"),igv:col("IGV"),sum:col("Suma Depositada"),term:col("N° Serie Terminal"),aut:col("Código Autorización"),nombre:col("Nombre Comercial")};
+  const isoDMY=(t)=>{const m=String(t||"").match(/(\d{2})[-/](\d{2})[-/](\d{4})/);return m?m[3]+"-"+m[2]+"-"+m[1]:"";};
+  const I={idop:col("ID Operación"),com:col("Cód. Comercio"),fh:col("Fecha y Hora de Operación"),dep:col("Fecha de depósito"),tipo:col("Tipo de Operación"),tarj:col("Tarjeta"),ttar:col("Tipo de Tarjeta"),orig:col("Origen Tarjeta"),marca:col("Marca de Tarjeta"),imp:col("Importe de Operación"),ctot:col("Comisión Total"),cnb:col("Comisión Niubiz"),igv:col("IGV"),sum:col("Suma Depositada"),term:col("N° Serie Terminal"),aut:col("Código Autorización"),nombre:col("Nombre Comercial")};
   ["com","fh","tipo","imp","ctot","sum"].forEach(k=>{if(I[k]<0)throw new Error("Falta una columna esperada en el reporte de Niubiz.");});
   const num=(v)=>{const n=parseFloat(String(v).replace(",","."));return isNaN(n)?0:n;};
   const ops=[],cargos=[];
@@ -2257,14 +2259,19 @@ async function leerReporteNiubiz(file){
     const fh=String(f[I.fh]||"").trim();const m=fh.match(/^(\d{2})[-/](\d{2})[-/](\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
     const fecha=m?m[3]+"-"+m[2]+"-"+m[1]:"";const hora=m&&m[4]?m[4]+":"+m[5]:"";
     const r={item:i+1,comercio:String(f[I.com]||"").trim(),fecha,hora,tipo,tarjeta:String(f[I.tarj]||"").trim(),tipoTarjeta:String(f[I.ttar]||"").trim(),origen:String(f[I.orig]||"").trim().toUpperCase(),marca:String(f[I.marca]||"").trim(),
-      importe:num(f[I.imp]),comision:-num(f[I.ctot]),igv:-num(f[I.igv]),depositado:num(f[I.sum]),terminal:String(f[I.term]||"").replace(/\.0$/,""),aut:String(f[I.aut]||"").trim(),fechaDep:String(f[I.dep]||"").trim()};
+      importe:num(f[I.imp]),comision:-num(f[I.ctot]),igv:-num(f[I.igv]),depositado:num(f[I.sum]),terminal:String(f[I.term]||"").replace(/\.0$/,""),aut:String(f[I.aut]||"").trim(),fechaDep:isoDMY(f[I.dep]),idOp:String(f[I.idop]||"").trim()};
     if(/^venta/i.test(tipo))ops.push(r);else cargos.push(r);
   });
   const hdr=(k)=>{const f=filas.slice(0,hi).find(x=>String(x[0]).startsWith(k));return f?String(f[1]):"";};
-  return{ops,cargos,periodo:{desde:hdr("Fecha de abono desde"),hasta:hdr("Fecha de abono hasta")}};
+  const desde=isoDMY(hdr("Fecha de abono desde")),hasta=isoDMY(hdr("Fecha de abono hasta"));
+  const fa=new Set([...ops,...cargos].map(x=>x.fechaDep).filter(Boolean));
+  if(desde&&hasta&&desde<=hasta){let d=desde,guard=0;while(d<=hasta&&guard++<400){fa.add(d);d=sumarDias(d,1);}}
+  return{ops,cargos,periodo:{desde,hasta},fechasAbono:[...fa].sort()};
 }
-function ConciliacionNiubiz({data}){
+const fechaDMY=(iso)=>{const p=String(iso||"").split("-");return p.length===3?p[2]+"/"+p[1]+"/"+p[0]:String(iso||"");};
+function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
   const [rep,setRep]=useState(null);
+  const [repId,setRepId]=useState(null);
   const [nombreArch,setNombreArch]=useState("");
   const [error,setError]=useState("");
   const [leyendo,setLeyendo]=useState(false);
@@ -2272,11 +2279,69 @@ function ConciliacionNiubiz({data}){
   const [filtro,setFiltro]=useState("dif");
   const [maqF,setMaqF]=useState("todas");
   const tarifa0=leerTarifaPOS();
+  const reportes=(data.niubizReportes||[]).slice().sort((a,b)=>String(b.desde||"").localeCompare(String(a.desde||"")));
+  const fechasReg=[...new Set(reportes.flatMap(r=>r.fechasAbono||[]))].sort();
+  const faltan=(()=>{const o=[];if(fechasReg.length<2)return o;let d=fechasReg[0],g=0;while(d<fechasReg[fechasReg.length-1]&&g++<400){if(!fechasReg.includes(d))o.push(d);d=sumarDias(d,1);}return o;})();
+  const filaARep=(rows)=>{
+    const n=(v)=>+v||0;
+    const mapa=(r)=>({item:r.item,comercio:r.comercio||"",fecha:r.fecha||"",hora:r.hora||"",tipo:r.tipo||"",tarjeta:r.tarjeta||"",tipoTarjeta:r.tipoTarjeta||"",origen:r.origen||"",marca:r.marca||"",importe:n(r.importe),comision:n(r.comision),igv:n(r.igv),depositado:n(r.depositado),terminal:r.terminal||"",aut:r.aut||"",fechaDep:r.fechaDep||"",idOp:r.idOperacion||""});
+    return{ops:rows.filter(r=>!r.esCargo).map(mapa),cargos:rows.filter(r=>r.esCargo).map(mapa),periodo:{}};
+  };
+  const cargarOps=async(id)=>{
+    let todo=[],desde=0;
+    for(;;){
+      const {data:rows,error:er}=await supabase.from("niubiz_operaciones").select("*").eq("reporte_id",id).order("item",{ascending:true}).range(desde,desde+999);
+      if(er)throw er;todo=todo.concat(rows||[]);if(!rows||rows.length<1000)break;desde+=1000;
+    }
+    return toCamel(todo);
+  };
+  const ver=async(r)=>{
+    setError("");setLeyendo(true);setAtento(null);
+    try{const rows=await cargarOps(r.id);setRep(filaARep(rows));setRepId(r.id);setNombreArch(r.archivo||"");setFiltro("dif");setMaqF("todas");}
+    catch(err){setError("No se pudo abrir el reporte: "+(err.message||err));}
+    setLeyendo(false);
+  };
+  const eliminar=async(r)=>{
+    if(!window.confirm("¿Eliminar el reporte de abonos del "+fechaDMY(r.desde)+(r.hasta&&r.hasta!==r.desde?" al "+fechaDMY(r.hasta):"")+"? Sus fechas quedarán libres para volver a subirlo."))return;
+    try{
+      const {error:er}=await supabase.from("niubiz_operaciones").delete().eq("reporte_id",r.id);if(er)throw er;
+      await del("niubizReportes",r.id);
+      if(repId===r.id){setRep(null);setRepId(null);setNombreArch("");}
+      notificar("Reporte eliminado");
+    }catch(err){setError("No se pudo eliminar: "+(err.message||err));}
+  };
   const subir=async(e)=>{
     const f=e.target.files?.[0];e.target.value="";if(!f)return;
     setError("");setLeyendo(true);setAtento(null);
-    try{const r=await leerReporteNiubiz(f);if(!r.ops.length)throw new Error("El reporte no trae operaciones de venta.");setRep(r);setNombreArch(f.name);}
-    catch(err){setError(err.message||"No se pudo leer el archivo");setRep(null);}
+    let idNuevo=null;
+    try{
+      const r=await leerReporteNiubiz(f);
+      if(!r.ops.length&&!r.cargos.length)throw new Error("El reporte no trae movimientos.");
+      // Fechas de abono ya registradas
+      const rep0=r.fechasAbono.filter(d=>fechasReg.includes(d));
+      if(rep0.length){
+        const prev=reportes.find(x=>(x.fechasAbono||[]).includes(rep0[0]));
+        throw new Error("⛔ Fecha repetida: ya se registró el abono del "+rep0.slice(0,5).map(fechaDMY).join(", ")+(rep0.length>5?"…":"")+(prev?" (subido el "+fechaDMY(prev.fechaSubida)+" por "+(prev.subidoPor||"—")+")":"")+". No se volvió a registrar. Si quieres reemplazarlo, elimina primero ese reporte en el historial.");
+      }
+      // Operaciones ya registradas (por ID de operación de Niubiz)
+      const ids=[...r.ops,...r.cargos].map(x=>x.idOp).filter(Boolean);
+      for(let k=0;k<ids.length;k+=150){
+        const {data:ya,error:er}=await supabase.from("niubiz_operaciones").select("id_operacion").in("id_operacion",ids.slice(k,k+150)).limit(1);
+        if(er)throw er;
+        if(ya&&ya.length)throw new Error("⛔ Operaciones repetidas: este archivo trae operaciones de Niubiz que ya están registradas en otro reporte. No se registró.");
+      }
+      const id=uid();idNuevo=id;const ahora=ahoraLocal();
+      const todas=[...r.ops.map(o=>({...o,esCargo:false})),...r.cargos.map(o=>({...o,esCargo:true}))];
+      const filas=todas.map((o,k)=>({id:id+"-"+k,reporte_id:id,es_cargo:o.esCargo,item:o.item,id_operacion:o.idOp||null,comercio:o.comercio,fecha:o.fecha||null,hora:o.hora,tipo:o.tipo,tarjeta:o.tarjeta,tipo_tarjeta:o.tipoTarjeta,origen:o.origen,marca:o.marca,importe:o.importe,comision:o.comision,igv:o.igv,depositado:o.depositado,terminal:o.terminal,aut:o.aut,fecha_dep:o.fechaDep||null}));
+      await save("niubizReportes",id,{id,archivo:f.name,desde:r.periodo.desde||r.fechasAbono[0]||null,hasta:r.periodo.hasta||r.fechasAbono[r.fechasAbono.length-1]||null,fechasAbono:r.fechasAbono,nOps:r.ops.length,nCargos:r.cargos.length,totalImporte:+r.ops.reduce((t,o)=>t+o.importe,0).toFixed(2),totalComision:+r.ops.reduce((t,o)=>t+o.comision,0).toFixed(2),totalIgv:+r.ops.reduce((t,o)=>t+o.igv,0).toFixed(2),subidoPor:sesionUsuario?.nombre||"",fechaSubida:ahora.fecha,horaSubida:ahora.hora.slice(0,5)});
+      for(let k=0;k<filas.length;k+=200){const {error:er}=await supabase.from("niubiz_operaciones").insert(filas.slice(k,k+200));if(er)throw er;}
+      setRep(r);setRepId(id);setNombreArch(f.name);setFiltro("dif");setMaqF("todas");
+      notificar("Reporte registrado: abonos del "+fechaDMY(r.fechasAbono[0])+(r.fechasAbono.length>1?" al "+fechaDMY(r.fechasAbono[r.fechasAbono.length-1]):""));
+    }catch(err){
+      setError(err.message||"No se pudo leer el archivo");
+      if(idNuevo){try{await supabase.from("niubiz_operaciones").delete().eq("reporte_id",idNuevo);await del("niubizReportes",idNuevo);}catch(_){}}
+      setRep(null);setRepId(null);
+    }
     setLeyendo(false);
   };
   const fechas=rep?rep.ops.map(o=>o.fecha).filter(Boolean).sort():[];
@@ -2349,19 +2414,37 @@ function ConciliacionNiubiz({data}){
   return(
     <div>
       <div className="section">
-        <div className="section-header"><h3>Conciliación con Niubiz</h3></div>
+        <div className="section-header"><h3>Subir reportes Niubiz</h3></div>
         <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:12}}>
-          Sube el reporte <strong>«Mis depósitos» (detalle)</strong> de Niubiz en Excel o CSV. El sistema lo cruza con las ventas con tarjeta/QR de Atento por máquina, fecha, hora (±10 min) y monto, y verifica cada cobro contra tu contrato con Niubiz (afiliación 651069989): comisión, IGV y monto depositado.
+          Sube el reporte <strong>«Mis depósitos» (detalle)</strong> de Niubiz en Excel o CSV. Se <strong>registra</strong> en el sistema (también si es de fechas pasadas) y no deja subir dos veces la misma fecha de abono. El sistema lo cruza con las ventas con tarjeta/QR de Atento por máquina, fecha, hora (±10 min) y monto, y verifica cada cobro contra tu contrato con Niubiz (afiliación 651069989): comisión, IGV y monto depositado.
         </div>
         <label className="btn btn-primary" style={{display:"inline-block",cursor:"pointer"}}>
           {leyendo?"Leyendo…":"📤 Subir reporte de Niubiz"}
           <input type="file" accept=".xlsx,.xls,.csv" onChange={subir} disabled={leyendo} style={{display:"none"}}/>
         </label>
-        {nombreArch&&<span style={{marginLeft:10,fontSize:12,color:"var(--muted)"}}>{nombreArch}{rep?.periodo?.desde?" · abonos del "+rep.periodo.desde+" al "+rep.periodo.hasta:""}</span>}
-        {error&&<div style={{marginTop:10,padding:"9px 12px",background:"rgba(239,68,68,.1)",border:"1px solid rgba(239,68,68,.3)",borderRadius:8,fontSize:12,color:"var(--red)"}}>⚠️ {error}</div>}
+        {nombreArch&&<span style={{marginLeft:10,fontSize:12,color:"var(--muted)"}}>Mostrando: {nombreArch}</span>}
+        {error&&<div style={{marginTop:10,padding:"9px 12px",background:"rgba(239,68,68,.1)",border:"1px solid rgba(239,68,68,.3)",borderRadius:8,fontSize:12,color:"var(--red)"}}>{/^⛔/.test(error)?"":"⚠️ "}{error}</div>}
         <div style={{marginTop:12,fontSize:12,color:"var(--muted)"}}>
           Contrato aplicado: <strong>{tarifa0.nombre}</strong> — {tarifa0.tasa}% + S/ {tarifa0.fijo.toFixed(2)} por operación (sin IGV), alquiler S/ {tarifa0.mensual.toFixed(2)} al mes, IGV {tarifa0.igv}%. Para cambiarlo ve a <strong>Cobranzas → Contratos POS</strong>.
         </div>
+      </div>
+      <div className="section">
+        <div className="section-header"><h3>Reportes registrados</h3></div>
+        {reportes.length===0?<div style={{padding:16,color:"var(--muted)",fontSize:13}}>Aún no has subido reportes.</div>:<>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Abonos</th><th>Archivo</th><th>Operaciones</th><th>Importe</th><th>Comisión</th><th>Subido</th><th></th></tr></thead>
+            <tbody>{reportes.map(r=>(
+              <tr key={r.id} style={{background:repId===r.id?"rgba(245,158,11,.08)":"transparent"}}>
+                <td><strong>{fechaDMY(r.desde)}{r.hasta&&r.hasta!==r.desde?" al "+fechaDMY(r.hasta):""}</strong></td>
+                <td style={{fontSize:11,color:"var(--muted)"}}>{r.archivo}</td><td>{r.nOps}</td><td>{fmt(r.totalImporte)}</td><td>{fmt(r.totalComision)}</td>
+                <td style={{fontSize:11,color:"var(--muted)"}}>{fechaDMY(r.fechaSubida)} {r.horaSubida} · {r.subidoPor||"—"}</td>
+                <td style={{whiteSpace:"nowrap"}}><button className="btn btn-secondary btn-sm" onClick={()=>ver(r)}>👁️ Ver</button> <button className="btn btn-danger btn-sm" onClick={()=>eliminar(r)}><Icon name="trash" size={12}/></button></td>
+              </tr>))}</tbody>
+          </table></div>
+          <div style={{fontSize:11,color:"var(--muted)",marginTop:8,lineHeight:1.6}}>
+            Fechas de abono registradas: {fechasReg.length} día(s), del {fechaDMY(fechasReg[0])} al {fechaDMY(fechasReg[fechasReg.length-1])}.
+            {faltan.length>0&&<div style={{color:"var(--amber)"}}>ℹ️ Sin reporte entre esas fechas: {faltan.slice(0,15).map(fechaDMY).join(", ")}{faltan.length>15?"…":""} (si fueron días sin abonos, es normal).</div>}
+          </div></>}
       </div>
       {rep&&!res&&<div style={{padding:24,textAlign:"center",color:"var(--muted)",fontSize:13}}>Cruzando con las ventas de Atento…</div>}
       {res&&<>
@@ -9718,7 +9801,7 @@ const ADMIN_NAV=[
   {id:"fotosPorLeer",label:"Fotos por leer",icon:"camera"},
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
   {id:"depositoPos",label:"Depósito POS",icon:"money"},
-  {id:"conciliacionNiubiz",label:"Conciliación Niubiz",icon:"money"},
+  {id:"conciliacionNiubiz",label:"Subir reportes Niubiz",icon:"money"},
   {id:"contratosPos",label:"Contratos POS",icon:"money"},
   {id:"ventas",label:"Ventas",icon:"chart"},
   {id:"cobranzas",label:"Cobranzas",icon:"money"},
@@ -9775,7 +9858,7 @@ const TITLES={
   gastos:"Gastos adicionales",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
-  historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Conciliación Niubiz",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
+  historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Subir reportes Niubiz",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
 };
 const ROL_ICONO={admin:"🔐",abastecedor:"🔧",almacenero:"🏭",undefined:"👤"};
 const ROL_NOMBRE={admin:"Administrador",abastecedor:"Abastecedor",almacenero:"Almacenero"};
@@ -9791,7 +9874,7 @@ const GRUPOS=[
   {id:"g_ventas",label:"Ventas",icon:"chart",hijos:[["ventas","Ventas"],["ventasAtento","Importar Atento"],["reportes","Reportes"]]},
   {id:"g_fotos",label:"Fotos de recarga",icon:"camera",hijos:[["planograma","Foto de recarga"],["fotosPorLeer","Fotos por leer"],["historialPlanogramas","Historial de planogramas"]]},
   {id:"g_cobranzas",label:"Cobranzas",icon:"money",hijos:[["cobranzas","Cobranzas"],["sencillo","Control de sencillo"]]},
-  {id:"g_pos",label:"POS",icon:"money",hijos:[["depositoPos","Depósito POS"],["contratosPos","Contratos POS"],["conciliacionNiubiz","Conciliación Niubiz"]]},
+  {id:"g_pos",label:"POS",icon:"money",hijos:[["depositoPos","Depósito POS"],["contratosPos","Contratos POS"],["conciliacionNiubiz","Subir reportes Niubiz"]]},
   {id:"g_cafeteras",label:"Cafeteras",icon:"coffee",hijos:[["cafeteras","Control"],["ventasCafeteras","Ventas"]]},
   {id:"g_equipo",label:"Equipo",icon:"users",hijos:[["gestionUsuarios","Personal y usuarios"],["gestionRoles","Roles y permisos"],["horario","Horario semanal"]]},
 ];
@@ -9969,7 +10052,7 @@ export default function App(){
     case "historialPlanogramas": return <HistorialPlanogramas data={data}/>;
     case "lotes": return <LotesProveedores data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)} vistaInicial={vistaLotes}/>;
     case "depositoPos": return <DepositoPOS data={data}/>;
-    case "conciliacionNiubiz": return <ConciliacionNiubiz data={data}/>;
+    case "conciliacionNiubiz": return <ConciliacionNiubiz data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "contratosPos": return <ContratosPOS data={data} save={saveWrapped} del={delWrapped}/>;
     case "repuestos": return <Repuestos data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)}/>;
     case "fotosPorLeer": return <FotosPorLeer data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} recargar={()=>loadAll(true)}/>;
