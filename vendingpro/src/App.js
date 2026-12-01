@@ -2268,6 +2268,75 @@ async function leerReporteNiubiz(file){
   if(desde&&hasta&&desde<=hasta){let d=desde,guard=0;while(d<=hasta&&guard++<400){fa.add(d);d=sumarDias(d,1);}}
   return{ops,cargos,periodo:{desde,hasta},fechasAbono:[...fa].sort()};
 }
+function CostoPosProductos({data}){
+  const [mes,setMes]=useState(mesActual());
+  const [objetivo,setObjetivo]=useState(40);
+  const [solo,setSolo]=useState("todos");
+  const ini=mes+"-01",fin=mes+"-"+String(new Date(+mes.slice(0,4),+mes.slice(5,7),0).getDate()).padStart(2,"0");
+  const pos=useComisionesPOS(data,ini,fin);
+  const factor={};// por máquina: comisión POS (con IGV) ÷ venta total registrada en Atento
+  Object.entries(pos).forEach(([id,r])=>{const tot=r.bruto+r.efectivo;factor[id]=tot>0?r.comision/tot:0;});
+  const prods={};(data.productos||[]).forEach(p=>{prods[p.id]=p;});
+  const filas=useMemo(()=>{
+    const g={};
+    (data.ventas||[]).filter(v=>String(v.fecha||"").slice(0,7)===mes).forEach(v=>{
+      const k=v.productoId||("n:"+v.productoNombre);
+      const r=(g[k]=g[k]||{id:v.productoId,nombre:(prods[v.productoId]?.nombre)||v.productoNombre||"(sin nombre)",uds:0,ing:0,pos:0});
+      r.uds+=+v.cantidad||0;r.ing+=+v.ingreso||0;r.pos+=(+v.ingreso||0)*(factor[v.maquinaId]||0);
+    });
+    return Object.values(g).filter(r=>r.uds>0).map(r=>{
+      const p=prods[r.id];const costo=+(p?.costo)||0;
+      const precio=r.ing/r.uds,costoPos=r.pos/r.uds,rPos=r.ing>0?r.pos/r.ing:0;
+      const mgBruto=precio>0?(precio-costo)/precio*100:0;
+      const mgNeto=precio>0?(precio-costo-costoPos)/precio*100:0;
+      const den=1-rPos-objetivo/100;
+      const sug=costo>0&&den>0.05?Math.ceil(costo/den*10)/10:null;
+      return{...r,costo,precio,costoPos,rPos:rPos*100,mgBruto,mgNeto,utilTot:r.ing-costo*r.uds-r.pos,sug,sube:sug&&precio>0?(sug/precio-1)*100:0,sinCosto:!costo};
+    }).sort((a,b)=>b.ing-a.ing);
+  },[data.ventas,data.productos,mes,objetivo,JSON.stringify(factor)]);
+  const lista=filas.filter(f=>solo==="todos"||(solo==="subir"&&!f.sinCosto&&f.mgNeto<objetivo)||(solo==="perdida"&&!f.sinCosto&&f.mgNeto<=0));
+  const T=filas.reduce((a,f)=>({ing:a.ing+f.ing,pos:a.pos+f.pos,cost:a.cost+f.costo*f.uds}),{ing:0,pos:0,cost:0});
+  const nSubir=filas.filter(f=>!f.sinCosto&&f.mgNeto<objetivo).length;
+  const exportar=()=>descargarCSV("costo_pos_productos_"+mes+".csv",[["Producto","Unidades","Ventas","Precio prom.","Costo","Costo POS por unidad","% POS","Margen sin POS %","Margen con POS %","Precio sugerido","Subida %"],...filas.map(f=>[f.nombre,f.uds,f.ing.toFixed(2),f.precio.toFixed(2),f.costo.toFixed(2),f.costoPos.toFixed(2),f.rPos.toFixed(1),f.mgBruto.toFixed(1),f.mgNeto.toFixed(1),f.sug?f.sug.toFixed(2):"",f.sug?f.sube.toFixed(1):""])]);
+  return(
+    <div>
+      <div className="section">
+        <div className="section-header"><h3>Costo del POS por producto</h3></div>
+        <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:12}}>
+          Reparte la comisión real del POS (porcentaje + S/ fijo + IGV) de cada máquina entre los productos que vendió, según lo que cada uno facturó. Así ves el margen <strong>después</strong> de pagar el POS y cuánto subir el precio para llegar a tu margen objetivo. Solo cuenta las máquinas con POS y los días con reporte de Atento.
+        </div>
+        <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+          <input type="month" value={mes} onChange={e=>setMes(e.target.value)}/>
+          <label style={{fontSize:12}}>Margen objetivo <input type="number" value={objetivo} onChange={e=>setObjetivo(+e.target.value||0)} style={{width:60}}/> %</label>
+          <button className={"btn btn-sm "+(solo==="todos"?"btn-primary":"btn-secondary")} onClick={()=>setSolo("todos")}>Todos ({filas.length})</button>
+          <button className={"btn btn-sm "+(solo==="subir"?"btn-primary":"btn-secondary")} onClick={()=>setSolo("subir")}>Bajo el objetivo ({nSubir})</button>
+          <button className={"btn btn-sm "+(solo==="perdida"?"btn-primary":"btn-secondary")} onClick={()=>setSolo("perdida")}>Pierden dinero</button>
+          <button className="btn btn-sm btn-secondary" onClick={exportar}>⬇️ Excel (CSV)</button>
+        </div>
+      </div>
+      <div className="cards">
+        <div className="card"><div className="card-label">Ventas del mes</div><div className="card-value">{fmt(T.ing)}</div><div className="card-sub">{filas.length} productos</div></div>
+        <div className="card"><div className="card-label">Costo POS repartido</div><div className="card-value red">{fmt(T.pos)}</div><div className="card-sub">{T.ing>0?(T.pos/T.ing*100).toFixed(1):0}% de las ventas</div></div>
+        <div className="card"><div className="card-label">Margen sin POS</div><div className="card-value">{T.ing>0?((T.ing-T.cost)/T.ing*100).toFixed(1):0}%</div></div>
+        <div className="card"><div className="card-label">Margen con POS</div><div className="card-value amber">{T.ing>0?((T.ing-T.cost-T.pos)/T.ing*100).toFixed(1):0}%</div></div>
+      </div>
+      <div className="section"><div className="table-wrap"><table>
+        <thead><tr><th>Producto</th><th>Uds</th><th>Precio prom.</th><th>Costo</th><th>POS por unidad</th><th>% POS</th><th>Margen sin POS</th><th>Margen con POS</th><th>Precio sugerido</th></tr></thead>
+        <tbody>
+          {lista.length===0&&<tr><td colSpan={9} style={{padding:24,textAlign:"center",color:"var(--muted)"}}>Sin ventas en este mes (o ninguna cumple el filtro).</td></tr>}
+          {lista.map(f=><tr key={f.id||f.nombre}>
+            <td><strong>{f.nombre}</strong></td><td>{f.uds}</td><td>{fmt(f.precio)}</td><td>{f.sinCosto?<span className="badge amber">sin costo</span>:fmt(f.costo)}</td>
+            <td style={{color:"var(--red)"}}>{fmt(f.costoPos)}</td><td>{f.rPos.toFixed(1)}%</td>
+            <td>{f.sinCosto?"—":f.mgBruto.toFixed(1)+"%"}</td>
+            <td style={{color:f.sinCosto?"inherit":f.mgNeto<=0?"var(--red)":f.mgNeto<objetivo?"var(--amber)":"var(--green)",fontWeight:600}}>{f.sinCosto?"—":f.mgNeto.toFixed(1)+"%"}</td>
+            <td>{f.sinCosto||!f.sug?"—":f.mgNeto>=objetivo?<span style={{color:"var(--green)"}}>✓ OK</span>:<span><strong>{fmt(f.sug)}</strong> <span style={{fontSize:11,color:"var(--muted)"}}>(+{f.sube.toFixed(0)}%)</span></span>}</td>
+          </tr>)}
+        </tbody>
+      </table></div>
+      <div style={{fontSize:11,color:"var(--muted)",marginTop:8,lineHeight:1.6}}>El precio sugerido es aproximado: asume que el costo del POS sigue siendo el mismo porcentaje del precio. Los productos baratos salen más castigados por el S/ 0.15 fijo.</div></div>
+    </div>
+  );
+}
 const fechaDMY=(iso)=>{const p=String(iso||"").split("-");return p.length===3?p[2]+"/"+p[1]+"/"+p[0]:String(iso||"");};
 function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
   const [rep,setRep]=useState(null);
@@ -2299,6 +2368,15 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
     setError("");setLeyendo(true);setAtento(null);
     try{const rows=await cargarOps(r.id);setRep(filaARep(rows));setRepId(r.id);setNombreArch(r.archivo||"");setFiltro("dif");setMaqF("todas");}
     catch(err){setError("No se pudo abrir el reporte: "+(err.message||err));}
+    setLeyendo(false);
+  };
+  const verTodos=async()=>{
+    setError("");setLeyendo(true);setAtento(null);
+    try{
+      let ops=[],cargos=[];
+      for(const r of reportes){const x=filaARep(await cargarOps(r.id));ops=ops.concat(x.ops);cargos=cargos.concat(x.cargos);}
+      setRep({ops,cargos,periodo:{}});setRepId("todos");setNombreArch("Todos los reportes registrados ("+reportes.length+")");setFiltro("dif");setMaqF("todas");
+    }catch(err){setError("No se pudo abrir: "+(err.message||err));}
     setLeyendo(false);
   };
   const eliminar=async(r)=>{
@@ -2429,7 +2507,7 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
         </div>
       </div>
       <div className="section">
-        <div className="section-header"><h3>Reportes registrados</h3></div>
+        <div className="section-header"><h3>Reportes registrados</h3>{reportes.length>1&&<button className="btn btn-secondary btn-sm" onClick={verTodos} disabled={leyendo}>📊 Ver todos juntos</button>}</div>
         {reportes.length===0?<div style={{padding:16,color:"var(--muted)",fontSize:13}}>Aún no has subido reportes.</div>:<>
           <div className="table-wrap"><table>
             <thead><tr><th>Abonos</th><th>Archivo</th><th>Operaciones</th><th>Importe</th><th>Comisión</th><th>Subido</th><th></th></tr></thead>
@@ -2457,6 +2535,16 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
         {res.filas.some(f=>f.estado==="sinAtento")&&<div style={{padding:"9px 12px",background:"rgba(245,158,11,.1)",border:"1px solid rgba(245,158,11,.3)",borderRadius:8,fontSize:12,color:"var(--amber)",marginBottom:12}}>
           📡 {res.filas.filter(f=>f.estado==="sinAtento").length} operación(es) son de máquinas y días <strong>sin reporte de Atento subido</strong>: no se pueden comparar hasta subirlo (no cuentan como discrepancia).
         </div>}
+        {T.n>0&&(()=>{const c=T.com+T.igv,p=c/T.imp,tk=T.imp/T.n,co=c/T.n,sube=p/(1-p)*100;return(
+        <div className="section">
+          <div className="section-header"><h3>Qué nos cobra Niubiz (para decidir precios)</h3></div>
+          <div className="cards">
+            <div className="card"><div className="card-label">Costo real %</div><div className="card-value red">{(p*100).toFixed(2)}%</div><div className="card-sub">de cada venta con tarjeta (comisión + S/ fijo + IGV)</div></div>
+            <div className="card"><div className="card-label">Ticket promedio</div><div className="card-value">{fmt(tk)}</div><div className="card-sub">{T.n} operaciones</div></div>
+            <div className="card"><div className="card-label">Costo por operación</div><div className="card-value amber">{fmt(co)}</div><div className="card-sub">promedio con IGV</div></div>
+            <div className="card"><div className="card-label">Subida de precio para cubrirlo</div><div className="card-value">{sube.toFixed(1)}%</div><div className="card-sub">solo en lo que se paga con tarjeta; el efectivo/Yape no pagan esta comisión</div></div>
+          </div>
+        </div>);})()}
         <div className="section">
           <div className="section-header"><h3>Resumen por máquina</h3></div>
           <div className="table-wrap"><table>
@@ -2576,6 +2664,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
   const [form,setForm]=useState(FORM0);
 
   const est=(c,m)=>c&&m?(+c*(1+ +m/100)).toFixed(2):"";
+  const mReal=(c,pr)=>(+c>0&&+pr>0)?Math.round(((+pr/+c)-1)*1000)/10:null;
   const stockDe=(id)=>(data.stock||[]).find(s=>s.productoId===id)||null;
   const diasPara=(f)=>Math.ceil((new Date(f)-new Date())/(1000*60*60*24));
 
@@ -2597,7 +2686,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
     if(!form.nombre||!form.costo)return;
     const e=parseFloat(est(form.costo,form.margen));
     const obj={
-      nombre:form.nombre.trim(),costo:+form.costo,margen:+form.margen||0,
+      nombre:form.nombre.trim(),costo:+form.costo,margen:(mReal(form.costo,form.precioVenta)!=null?mReal(form.costo,form.precioVenta):(+form.margen||0)),
       precioVenta:form.precioVenta?+form.precioVenta:(isNaN(e)?+form.costo:e),
       proveedor:form.proveedor,fecha:form.fecha,
     };
@@ -2721,7 +2810,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
   };
   // @@fin-entrada
 
-  const guardarPrecio=async(p)=>{await save("productos",p.id,{...p,precioVenta:+precioEdit});setEditandoPrecioId(null);};
+  const guardarPrecio=async(p)=>{const mr=(+p.costo>0&&+precioEdit>0)?Math.round(((+precioEdit/+p.costo)-1)*1000)/10:p.margen;await save("productos",p.id,{...p,precioVenta:+precioEdit,margen:mr});setEditandoPrecioId(null);};
 
   const filas=[...data.productos].sort((a,b)=>(a.nombre||"").localeCompare(b.nombre||"")).map(p=>({p,s:stockDe(p.id)}));
   const q=busqueda.toLowerCase();
@@ -2767,7 +2856,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
                 <td><strong>{p.nombre}</strong></td>
                 <td style={{color:"var(--muted)"}}>{p.proveedor||"—"}</td>
                 <td>{fmt(p.costo)}</td>
-                <td><span className="badge amber">{p.margen}%</span></td>
+                <td>{(()=>{const mr=mReal(p.costo,p.precioVenta);const v=mr!=null?mr:+p.margen||0;return <span className={"badge "+(v<=0?"red":"amber")}>{v}%</span>;})()}</td>
                 <td>{epId
                   ?<div style={{display:"flex",gap:5,alignItems:"center"}}>
                       <input type="number" step="0.10" value={precioEdit} onChange={ev=>setPrecioEdit(ev.target.value)} style={{width:75,padding:"4px 7px",background:"var(--surface2)",border:"1px solid var(--accent)",borderRadius:7,color:"var(--text)",fontSize:12}}/>
@@ -2812,6 +2901,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
         </div>
         {form.costo&&form.margen&&<div className="info-box">Precio estimado: <strong>S/ {est(form.costo,form.margen)}</strong></div>}
         <div className="form-group"><label>Precio real de venta (puedes redondearlo)</label><input type="number" step="0.10" value={form.precioVenta} onChange={e=>setForm({...form,precioVenta:e.target.value})} placeholder={"Ej: "+(est(form.costo,form.margen)||"2.50")}/></div>
+        {(()=>{const mr=mReal(form.costo,form.precioVenta);if(mr==null)return null;const g=+form.precioVenta-+form.costo;return <div className="info-box" style={mr<=0?{color:"var(--red)"}:undefined}>% real que estás aplicando: <strong>{mr}%</strong> sobre el costo · ganas <strong>S/ {g.toFixed(2)}</strong> por unidad{mr<+form.margen-0.05?" (menos del "+form.margen+"% del estimado)":""}</div>;})()}
         <div className="form-group"><label>Proveedor</label>
           <select value={form.proveedor} onChange={e=>setForm({...form,proveedor:e.target.value})}>
             <option value="">Seleccionar...</option>
@@ -9802,6 +9892,7 @@ const ADMIN_NAV=[
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
   {id:"depositoPos",label:"Depósito POS",icon:"money"},
   {id:"conciliacionNiubiz",label:"Subir reportes Niubiz",icon:"money"},
+  {id:"costoPosProductos",label:"Costo POS por producto",icon:"money"},
   {id:"contratosPos",label:"Contratos POS",icon:"money"},
   {id:"ventas",label:"Ventas",icon:"chart"},
   {id:"cobranzas",label:"Cobranzas",icon:"money"},
@@ -9858,7 +9949,7 @@ const TITLES={
   gastos:"Gastos adicionales",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
-  historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Subir reportes Niubiz",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
+  historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Subir reportes Niubiz",costoPosProductos:"Costo POS por producto",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
 };
 const ROL_ICONO={admin:"🔐",abastecedor:"🔧",almacenero:"🏭",undefined:"👤"};
 const ROL_NOMBRE={admin:"Administrador",abastecedor:"Abastecedor",almacenero:"Almacenero"};
@@ -9874,7 +9965,7 @@ const GRUPOS=[
   {id:"g_ventas",label:"Ventas",icon:"chart",hijos:[["ventas","Ventas"],["ventasAtento","Importar Atento"],["reportes","Reportes"]]},
   {id:"g_fotos",label:"Fotos de recarga",icon:"camera",hijos:[["planograma","Foto de recarga"],["fotosPorLeer","Fotos por leer"],["historialPlanogramas","Historial de planogramas"]]},
   {id:"g_cobranzas",label:"Cobranzas",icon:"money",hijos:[["cobranzas","Cobranzas"],["sencillo","Control de sencillo"]]},
-  {id:"g_pos",label:"POS",icon:"money",hijos:[["depositoPos","Depósito POS"],["contratosPos","Contratos POS"],["conciliacionNiubiz","Subir reportes Niubiz"]]},
+  {id:"g_pos",label:"POS",icon:"money",hijos:[["depositoPos","Depósito POS"],["contratosPos","Contratos POS"],["conciliacionNiubiz","Subir reportes Niubiz"],["costoPosProductos","Costo POS por producto"]]},
   {id:"g_cafeteras",label:"Cafeteras",icon:"coffee",hijos:[["cafeteras","Control"],["ventasCafeteras","Ventas"]]},
   {id:"g_equipo",label:"Equipo",icon:"users",hijos:[["gestionUsuarios","Personal y usuarios"],["gestionRoles","Roles y permisos"],["horario","Horario semanal"]]},
 ];
@@ -10052,6 +10143,7 @@ export default function App(){
     case "historialPlanogramas": return <HistorialPlanogramas data={data}/>;
     case "lotes": return <LotesProveedores data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)} vistaInicial={vistaLotes}/>;
     case "depositoPos": return <DepositoPOS data={data}/>;
+    case "costoPosProductos": return <CostoPosProductos data={data}/>;
     case "conciliacionNiubiz": return <ConciliacionNiubiz data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "contratosPos": return <ContratosPOS data={data} save={saveWrapped} del={delWrapped}/>;
     case "repuestos": return <Repuestos data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)}/>;
