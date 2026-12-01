@@ -2856,7 +2856,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
                 <td><strong>{p.nombre}</strong></td>
                 <td style={{color:"var(--muted)"}}>{p.proveedor||"—"}</td>
                 <td>{fmt(p.costo)}</td>
-                <td>{(()=>{const mr=mReal(p.costo,p.precioVenta);const v=mr!=null?mr:+p.margen||0;return <span className={"badge "+(v<=0?"red":"amber")}>{v}%</span>;})()}</td>
+                <td>{(()=>{const mr=mReal(p.costo,p.precioVenta);const v=mr!=null?mr:+p.margen||0;return <span className={"badge "+(v<0?"red":v<40?"":v<60?"green":"blue")} style={v>=0&&v<40?{background:"rgba(249,115,22,.18)",color:"#f97316"}:undefined}>{v}%</span>;})()}</td>
                 <td>{epId
                   ?<div style={{display:"flex",gap:5,alignItems:"center"}}>
                       <input type="number" step="0.10" value={precioEdit} onChange={ev=>setPrecioEdit(ev.target.value)} style={{width:75,padding:"4px 7px",background:"var(--surface2)",border:"1px solid var(--accent)",borderRadius:7,color:"var(--text)",fontSize:12}}/>
@@ -2901,7 +2901,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
         </div>
         {form.costo&&form.margen&&<div className="info-box">Precio estimado: <strong>S/ {est(form.costo,form.margen)}</strong></div>}
         <div className="form-group"><label>Precio real de venta (puedes redondearlo)</label><input type="number" step="0.10" value={form.precioVenta} onChange={e=>setForm({...form,precioVenta:e.target.value})} placeholder={"Ej: "+(est(form.costo,form.margen)||"2.50")}/></div>
-        {(()=>{const mr=mReal(form.costo,form.precioVenta);if(mr==null)return null;const g=+form.precioVenta-+form.costo;return <div className="info-box" style={mr<=0?{color:"var(--red)"}:undefined}>% real que estás aplicando: <strong>{mr}%</strong> sobre el costo · ganas <strong>S/ {g.toFixed(2)}</strong> por unidad{mr<+form.margen-0.05?" (menos del "+form.margen+"% del estimado)":""}</div>;})()}
+        {(()=>{const mr=mReal(form.costo,form.precioVenta);if(mr==null)return null;const g=+form.precioVenta-+form.costo;return <div className="info-box" style={{color:mr<0?"var(--red)":mr<40?"#f97316":mr<60?"var(--green)":"#3b82f6"}}>% real que estás aplicando: <strong>{mr}%</strong> sobre el costo · ganas <strong>S/ {g.toFixed(2)}</strong> por unidad{mr<+form.margen-0.05?" (menos del "+form.margen+"% del estimado)":""}</div>;})()}
         <div className="form-group"><label>Proveedor</label>
           <select value={form.proveedor} onChange={e=>setForm({...form,proveedor:e.target.value})}>
             <option value="">Seleccionar...</option>
