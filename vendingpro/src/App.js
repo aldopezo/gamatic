@@ -2665,6 +2665,13 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
 
   const est=(c,m)=>c&&m?(+c*(1+ +m/100)).toFixed(2):"";
   const mReal=(c,pr)=>(+c>0&&+pr>0)?Math.round(((+pr/+c)-1)*1000)/10:null;
+  const [verPos,setVerPos]=useState(false);
+  const [metaPos,setMetaPos]=useState(40);
+  const tPos=tarifaPOS(null);
+  const posUnidad=(pr)=>((+pr||0)*tPos.tasa/100+tPos.fijo)*(1+tPos.igv/100);
+  const margenConPos=(c,pr)=>(+c>0&&+pr>0)?Math.round(((+pr-posUnidad(pr))/+c-1)*1000)/10:null;
+  const precioMetaPos=(c)=>{const k=1-tPos.tasa/100*(1+tPos.igv/100);if(!(+c>0)||k<=0.05)return null;return Math.ceil(((+c*(1+(+metaPos||0)/100))+tPos.fijo*(1+tPos.igv/100))/k*10-1e-9)/10;};
+  const colorMg=(v)=>v<0?{background:"rgba(239,68,68,.15)",color:"var(--red)"}:v<40?{background:"rgba(249,115,22,.18)",color:"#f97316"}:v<60?{background:"rgba(16,185,129,.15)",color:"var(--green)"}:{background:"rgba(59,130,246,.18)",color:"#2563eb"};
   const stockDe=(id)=>(data.stock||[]).find(s=>s.productoId===id)||null;
   const diasPara=(f)=>Math.ceil((new Date(f)-new Date())/(1000*60*60*24));
 
@@ -2839,14 +2846,16 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
           <h3>Productos y stock del almacén</h3>
           <div style={{display:"flex",alignItems:"center",gap:10}}>
             <span style={{fontSize:11,color:"var(--muted)"}}>Inventario al costo: <strong style={{color:"var(--text)"}}>{fmt(valorStock)}</strong></span>
+            <button className={"btn btn-sm "+(verPos?"btn-primary":"btn-secondary")} onClick={()=>setVerPos(!verPos)} title="Muestra cuánto ganas si te pagan con tarjeta o QR (descuenta la comisión del POS)">💳 Con POS</button>
+            {verPos&&<label style={{fontSize:11,color:"var(--muted)"}}>Meta <input type="number" value={metaPos} onChange={e=>setMetaPos(e.target.value)} style={{width:52,padding:"3px 6px"}}/>%</label>}
             <button className="btn btn-secondary btn-sm" onClick={()=>setNuevoLote({proveedorId:"",factura:"",q:"",filas:{}})}>📦 Nuevo lote</button>
             <button className="btn btn-primary btn-sm" onClick={abrirNuevo}><Icon name="plus" size={13}/> Agregar</button>
           </div>
         </div>
         <div className="table-wrap"><table>
-          <thead><tr><th>Producto</th><th>Proveedor</th><th>Costo</th><th>Margen</th><th>Precio venta</th><th>Stock</th><th>Mínimo</th><th>Estado</th><th>F.Vencimiento</th><th>Acciones</th></tr></thead>
+          <thead><tr><th>Producto</th><th>Proveedor</th><th>Costo</th><th>Margen</th><th>Precio venta</th>{verPos&&<th>Ganancia con POS</th>}{verPos&&<th>Precio para meta {metaPos}%</th>}<th>Stock</th><th>Mínimo</th><th>Estado</th><th>F.Vencimiento</th><th>Acciones</th></tr></thead>
           <tbody>
-            {filtradas.length===0&&<tr><td colSpan={10} style={{padding:24,textAlign:"center",color:"var(--muted)"}}>Sin productos con este filtro</td></tr>}
+            {filtradas.length===0&&<tr><td colSpan={verPos?12:10} style={{padding:24,textAlign:"center",color:"var(--muted)"}}>Sin productos con este filtro</td></tr>}
             {filtradas.map(({p,s})=>{
               const e=((+p.costo||0)*(1+(+p.margen||0)/100)).toFixed(2);
               const epId=editandoPrecioId===p.id;
@@ -2868,6 +2877,8 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
                       <button className="btn btn-secondary btn-sm" onClick={()=>{setEditandoPrecioId(p.id);setPrecioEdit(p.precioVenta||e);}}><Icon name="edit" size={11}/></button>
                     </div>
                 }</td>
+                {verPos&&<td>{(()=>{const pr=p.precioVenta||+e;const m=margenConPos(p.costo,pr);if(m==null)return "—";return <span><span className="badge" style={colorMg(m)}>{m}%</span> <span style={{fontSize:11,color:"var(--muted)"}}>(S/ {(pr-posUnidad(pr)-(+p.costo||0)).toFixed(2)} por unidad)</span></span>;})()}</td>}
+                {verPos&&<td>{(()=>{const pm=precioMetaPos(p.costo);if(pm==null)return "—";const pr=+p.precioVenta||+e;return pr>=pm?<span style={{color:"var(--green)"}}>✓ OK</span>:<span><strong>{fmt(pm)}</strong> <span style={{fontSize:11,color:"var(--muted)"}}>(+{fmt(pm-pr)})</span></span>;})()}</td>}
                 <td>{s?<span style={{fontSize:15,fontWeight:800,color:bajo?"var(--red)":"var(--text)"}}>{s.cantidad}</span>:<span style={{color:"var(--muted)",fontSize:11}}>—</span>}</td>
                 <td style={{color:"var(--muted)"}}>{s?s.minimo:"—"}</td>
                 <td>{!s
@@ -3043,6 +3054,13 @@ function Proveedores({data,save,del,soloEditar=false}){
 // ─── MÁQUINAS ─────────────────────────────────────────────────────────────────
 function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
   const [modal,setModal]=useState(false);const [editando,setEditando]=useState(null);const [confirmDel,setConfirmDel]=useState(null);
+  const [nuevoPos,setNuevoPos]=useState(null);
+  const guardarNuevoPos=async()=>{
+    if(!nuevoPos.nombre.trim()){alert("Ponle un nombre al POS.");return;}
+    const n=(v)=>v===""||v==null?0:+v;const id=uid();
+    await save("contratosPos",id,{id,nombre:nuevoPos.nombre.trim(),proveedor:nuevoPos.proveedor.trim(),idAfiliacion:"",tasaNacional:n(nuevoPos.tasa),tasaForaneaVisa:n(nuevoPos.tasa),tasaForaneaMc:n(nuevoPos.tasa),fijoOperacion:n(nuevoPos.fijo),alquilerMensual:n(nuevoPos.alquiler),igv:n(nuevoPos.igv),principal:false,activo:true,notas:""});
+    setForm(f=>({...f,conPos:true,contratoPosId:id}));setNuevoPos(null);notificar("POS creado y asignado a esta máquina");
+  };
   const EF={nombre:"",ubicacion:"",alquiler:"",comercioAtento:"",conPos:false,comisionPos:String(COMISION_POS_DEFECTO),contratoPosId:"",margenGanancia:"40",costoInversion:"",tipo:"expendedora",activa:true};const [form,setForm]=useState(EF);
   const doSave=async()=>{
     if(!form.nombre||(form.activa&&!form.ubicacion))return;
@@ -3164,6 +3182,24 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
               <option value="">Contrato principal ({tarifaPOS(null).nombre})</option>
               {(data.contratosPos||[]).filter(c=>c.activo!==false).map(c=><option key={c.id} value={c.id}>{c.nombre}</option>)}
             </select>
+            {!nuevoPos&&<button type="button" className="btn btn-secondary btn-sm" style={{marginTop:6}} onClick={()=>setNuevoPos({nombre:"",proveedor:"",tasa:"",fijo:"",alquiler:"",igv:"18"})}>➕ Crear otro POS (otro proveedor)</button>}
+            {nuevoPos&&<div style={{marginTop:8,padding:10,border:"1px dashed var(--accent)",borderRadius:8,background:"rgba(245,158,11,.05)"}}>
+              <div style={{fontSize:11,fontWeight:700,color:"var(--accent)",marginBottom:6}}>NUEVO POS (tarifas sin IGV)</div>
+              <div className="form-row">
+                <div className="form-group"><label>Nombre</label><input value={nuevoPos.nombre} onChange={e=>setNuevoPos({...nuevoPos,nombre:e.target.value})} placeholder="Ej.: Izipay – máquinas nuevas"/></div>
+                <div className="form-group"><label>Proveedor</label><input value={nuevoPos.proveedor} onChange={e=>setNuevoPos({...nuevoPos,proveedor:e.target.value})} placeholder="Ej.: Izipay"/></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label>Comisión (%)</label><input type="number" step="0.01" min="0" value={nuevoPos.tasa} onChange={e=>setNuevoPos({...nuevoPos,tasa:e.target.value})}/></div>
+                <div className="form-group"><label>Fijo por operación (S/)</label><input type="number" step="0.01" min="0" value={nuevoPos.fijo} onChange={e=>setNuevoPos({...nuevoPos,fijo:e.target.value})}/></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label>Alquiler mensual (S/)</label><input type="number" step="0.01" min="0" value={nuevoPos.alquiler} onChange={e=>setNuevoPos({...nuevoPos,alquiler:e.target.value})}/></div>
+                <div className="form-group"><label>IGV (%)</label><input type="number" step="1" min="0" value={nuevoPos.igv} onChange={e=>setNuevoPos({...nuevoPos,igv:e.target.value})}/></div>
+              </div>
+              <div style={{display:"flex",gap:8}}><button type="button" className="btn btn-primary btn-sm" onClick={guardarNuevoPos}>Crear y asignar</button><button type="button" className="btn btn-secondary btn-sm" onClick={()=>setNuevoPos(null)}>Cancelar</button></div>
+              <div style={{fontSize:11,color:"var(--muted)",marginTop:6}}>Puedes completar o corregir el resto (foránea, notas) en Ventas y cobros → POS → Contratos POS.</div>
+            </div>}
             <div style={{marginTop:4}}>Comisión: <strong>{tarifaPOS({conPos:true,contratoPosId:form.contratoPosId}).tasa}% + S/ {tarifaPOS({conPos:true,contratoPosId:form.contratoPosId}).fijo.toFixed(2)} por venta con tarjeta o QR</strong>, más alquiler del POS (S/ {tarifaPOS({conPos:true,contratoPosId:form.contratoPosId}).mensual.toFixed(2)} al mes) e IGV. Se edita en Cobranzas → Contratos POS. El efectivo no paga comisión.</div>
           </div>:<div style={{fontSize:11,color:"var(--muted)",marginTop:6}}>Sin comisión.</div>}
         </div>
