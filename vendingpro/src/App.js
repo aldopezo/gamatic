@@ -1474,7 +1474,7 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
         <summary style={{cursor:"pointer",fontWeight:700,fontSize:13}}>ℹ️ ¿Cómo se calcula la rentabilidad?</summary>
         <div style={{marginTop:10,lineHeight:1.7,color:"var(--muted)"}}>
           <div><strong style={{color:"var(--text)"}}>Utilidad</strong> = Ingresos − Costo del producto − Alquiler − Gastos extras − Repuestos − Devoluciones a clientes − Comisión POS (solo tarjeta y QR; el efectivo no paga comisión).</div>
-          <div><strong style={{color:"var(--text)"}}>Margen</strong> = Utilidad ÷ Ingresos × 100.</div>
+          <div><strong style={{color:"var(--text)"}}>Margen sobre venta</strong> = Utilidad ÷ Ingresos × 100. <strong style={{color:"var(--text)"}}>Ganancia sobre costos</strong> = Utilidad ÷ (Ingresos − Utilidad) × 100, es decir, cuánto ganas por cada sol que gastas (es la forma en que pones tu 40 % a los productos). La utilidad en soles es la misma en los dos casos y ya descuenta el POS.</div>
           <div><strong style={{color:"var(--text)"}}>Máquinas solo efectivo</strong>: si una máquina no tiene POS, su ingreso se toma de lo cobrado en Cobranzas (con POS se usan las ventas de Atento) y el costo se estima con su % de ganancia.</div>
           <div><strong style={{color:"var(--text)"}}>Costo del producto</strong>: real cuando la venta tiene producto (por la foto de la máquina); si no, se estima con el % de ganancia de la máquina.</div>
           <div><strong style={{color:"var(--text)"}}>Recuperación de la inversión</strong> (si registras el costo de la máquina en Máquinas): Inversión ÷ utilidad mensual = meses para recuperarla. En el mes en curso se usa una proyección al mes completo.</div>
@@ -1534,7 +1534,7 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
           <div key={m.id} className={`profit-card profit-${tipo}`}>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
               <div><div style={{fontWeight:700,fontSize:14}}><span style={{color:"var(--muted)",marginRight:6}}>#{posicion+1}</span>{m.nombre}</div><div style={{fontSize:11,color:"var(--muted)",marginTop:2}}>{m.ubicacion}</div></div>
-              <span className={`badge ${cal.badge}`}>Margen: {roi}%</span>
+              <div style={{display:"flex",flexDirection:"column",gap:4,alignItems:"flex-end"}}><span className={`badge ${cal.badge}`} title="Utilidad ÷ Ingresos">Margen sobre venta: {roi}%</span>{ing-util>0&&<span className="badge" style={{background:"rgba(0,0,0,.06)",color:"var(--muted)"}} title="Utilidad ÷ todo lo que cuesta (producto, POS, alquiler, gastos…)">Ganancia sobre costos: {(util/(ing-util)*100).toFixed(1)}%</span>}</div>
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:8,marginBottom:8}}>
               {[["Ingresos",fmt(ing),"var(--green)"],["Costo prod."+(ce.ingS>0?" (estimado)":""),fmt(cost),"var(--muted)",ce.ingS>0?"real "+fmt(ce.costoR)+" + estimado "+fmt(ce.costoE):""],["Alquiler",fmt(m.alquiler),"var(--red)"],["Gastos extras",fmt(gm),"var(--red)"],["Repuestos",fmt(rep),"var(--red)"],...(dv>0?[["Devoluciones a clientes",fmt(dv),"var(--red)"]]:[]),...(m.conPos?[["Comisión POS"+(ing>0?" ("+(com/Math.max(1,comPOS[m.id]?.bruto||1)*100).toFixed(1)+"% de lo cobrado con POS)":""),fmt(com),"var(--red)"],["Alquiler de POS",fmt(mens),"var(--red)"]]:[]),["Utilidad",fmt(util),util>=0?"var(--green)":"var(--red)"]].map(([l,v,c,sub])=>(
