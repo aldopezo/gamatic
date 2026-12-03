@@ -1407,7 +1407,7 @@ function DepositoPOS({data}){
         <div className="section-header"><h3>Por máquina</h3></div>
         <div className="table-wrap"><table>
           <thead><tr><th>Máquina</th><th>Comisión %</th><th>Operaciones</th><th>Total</th><th>Comisión</th><th>A depositar</th></tr></thead>
-          <tbody>{porMaq.map(r=>(<tr key={r.m.id}><td><strong>{r.m.nombre}</strong></td><td>{tarifaPOS(r.m).tasa}% + S/ {tarifaPOS(r.m).fijo.toFixed(2)}</td><td>{r.n}</td><td>{fm(r.bruto)}</td><td style={{color:"var(--red)"}}>-{fm(r.comision)}</td><td><strong>{fm(r.neto)}</strong></td></tr>))}</tbody>
+          <tbody>{porMaq.map(r=>(<tr key={r.m.id}><td><strong title={r.m.ubicacion?"📍 "+r.m.ubicacion:""} style={{cursor:"help",textDecoration:"underline dotted",textUnderlineOffset:3}}>{r.m.nombre}</strong></td><td>{tarifaPOS(r.m).tasa}% + S/ {tarifaPOS(r.m).fijo.toFixed(2)}</td><td>{r.n}</td><td>{fm(r.bruto)}</td><td style={{color:"var(--red)"}}>-{fm(r.comision)}</td><td><strong>{fm(r.neto)}</strong></td></tr>))}</tbody>
         </table></div>
       </div>
       <div style={{fontSize:11,color:"var(--muted)",marginTop:10}}>Se calcula con las ventas aceptadas importadas de Atento, por fecha de venta. Tarjeta y QR/Yape pagan comisión; efectivo no. Si el POS deposita en otro día, compara por fecha de venta.</div>
@@ -2435,6 +2435,7 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
   const maqPorComercio={};
   (data.ventasAtento||[]).forEach(v=>{if(v.comercio&&v.maquinaId&&!maqPorComercio[String(v.comercio).trim()])maqPorComercio[String(v.comercio).trim()]=v.maquinaId;});
   const maqDe=(id)=>(data.maquinas||[]).find(m=>m.id===id);
+  const ubicDe=(mid)=>{const u=maqDe(mid)?.ubicacion;return u?"📍 "+u:"";};
   const nombreMaq=(com)=>{const m=maqDe(maqPorComercio[com]);return m?String(m.nombre).trim():"Comercio "+com;};
   const res=useMemo(()=>{
     if(!rep||!atento)return null;
@@ -2553,7 +2554,7 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
             <thead><tr><th>Máquina</th><th>Operaciones</th><th>Importe</th><th>Comisión</th><th>IGV</th><th>Costo real</th><th>% real</th><th>Dif. contrato</th><th>Coinciden</th><th>Solo Niubiz</th><th>Sin Atento</th></tr></thead>
             <tbody>
               {filasMaq.map(r=><tr key={r.comercio} style={{cursor:"pointer"}} onClick={()=>setMaqF(maqF===r.comercio?"todas":r.comercio)}>
-                <td><strong>{r.maquina}</strong></td><td>{r.n}</td><td>{fmt(r.imp)}</td><td>{fmt(r.com)}</td>
+                <td><strong title={ubicDe(maqPorComercio[r.comercio])} style={{cursor:"help",textDecoration:"underline dotted",textUnderlineOffset:3}}>{r.maquina}</strong></td><td>{r.n}</td><td>{fmt(r.imp)}</td><td>{fmt(r.com)}</td>
                 <td>{fmt(r.igv)}</td><td>{fmt(r.com+r.igv)}</td><td>{r.imp>0?((r.com+r.igv)/r.imp*100).toFixed(1):0}%</td><td style={{color:Math.abs(r.com-r.pact)>0.05?"var(--red)":"var(--green)"}}>{Math.abs(r.com-r.pact)>0.05?fmt(r.com-r.pact):"✓"}</td>
                 <td>{r.ok}</td><td style={{color:r.solo?"var(--red)":"inherit"}}>{r.solo}</td><td style={{color:r.sinAt?"var(--amber)":"inherit"}}>{r.sinAt}</td>
               </tr>)}
@@ -2574,14 +2575,14 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
             <tbody>
               {lista.length===0&&<tr><td colSpan={10} style={{padding:24,textAlign:"center",color:"var(--muted)"}}>{filtro==="dif"?"🎉 Sin discrepancias en las operaciones comparables.":"Sin operaciones"}</td></tr>}
               {lista.map(f=><tr key={f.item}>
-                <td>{f.item}</td><td>{f.fecha} {f.hora}</td><td><strong>{f.maquina}</strong></td>
+                <td>{f.item}</td><td>{f.fecha} {f.hora}</td><td><strong title={ubicDe(f.mid)} style={{cursor:"help",textDecoration:"underline dotted",textUnderlineOffset:3}}>{f.maquina}</strong></td>
                 <td style={{fontSize:11,color:"var(--muted)"}}>{f.tipoTarjeta} {f.tarjeta.slice(-4)}</td>
                 <td>{fmt(f.importe)}</td><td>{fmt(f.comision)}</td><td>{fmt(f.igv)}</td><td>{fmt(f.pactada)}</td>
                 <td style={{color:f.comDistinta?"var(--red)":"var(--muted)"}}>{f.comDistinta?(f.difCom>0?"+":"")+f.difCom.toFixed(2):"—"}</td>
                 <td>{bdg(f)}{f.comDistinta&&<span className="badge red" style={{marginLeft:4}}>Comisión distinta</span>}{f.igvAlto&&<span className="badge red" style={{marginLeft:4}}>IGV alto</span>}{f.depDistinto&&<span className="badge red" style={{marginLeft:4}}>Depósito no cuadra</span>}</td>
               </tr>)}
               {filtro==="dif"&&maqF==="todas"&&res.soloAtento.map((a,i)=><tr key={"a"+i}>
-                <td>—</td><td>{a.fecha} {a.hora}</td><td><strong>{a.maquina}</strong></td><td style={{fontSize:11,color:"var(--muted)"}}>{a.pago}</td>
+                <td>—</td><td>{a.fecha} {a.hora}</td><td><strong title={ubicDe(a.mid)} style={{cursor:"help",textDecoration:"underline dotted",textUnderlineOffset:3}}>{a.maquina}</strong></td><td style={{fontSize:11,color:"var(--muted)"}}>{a.pago}</td>
                 <td>{fmt(a.valor)}</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
                 <td><span className="badge red">Solo en Atento</span></td>
               </tr>)}
@@ -2594,7 +2595,7 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
           {rep.cargos.length===0?<div style={{padding:16,color:"var(--muted)",fontSize:13}}>Sin otros movimientos.</div>:
           <div className="table-wrap"><table>
             <thead><tr><th>Fecha</th><th>Máquina</th><th>Movimiento</th><th>Importe</th><th>Depositado / descontado</th></tr></thead>
-            <tbody>{rep.cargos.sort((a,b)=>nombreMaq(a.comercio).localeCompare(nombreMaq(b.comercio),"es",{numeric:true})).map((c,i)=><tr key={i}><td>{c.fecha}</td><td><strong>{nombreMaq(c.comercio)}</strong></td><td>{c.tipo}</td><td>{fmt(c.importe)}{/mensualidad/i.test(c.tipo)&&(Math.abs(Math.abs(c.importe)-tarifa0.mensual)>0.011||Math.abs(Math.abs(c.igv)-tarifa0.mensual*tarifa0.igv/100)>0.011)&&<span className="badge red" style={{marginLeft:6}}>≠ contrato ({fmt(tarifa0.mensual)} + IGV)</span>}</td><td style={{color:c.depositado<0?"var(--red)":"var(--green)"}}>{fmt(c.depositado)}</td></tr>)}</tbody>
+            <tbody>{rep.cargos.sort((a,b)=>nombreMaq(a.comercio).localeCompare(nombreMaq(b.comercio),"es",{numeric:true})).map((c,i)=><tr key={i}><td>{c.fecha}</td><td><strong title={ubicDe(maqPorComercio[c.comercio])} style={{cursor:"help",textDecoration:"underline dotted",textUnderlineOffset:3}}>{nombreMaq(c.comercio)}</strong></td><td>{c.tipo}</td><td>{fmt(c.importe)}{/mensualidad/i.test(c.tipo)&&(Math.abs(Math.abs(c.importe)-tarifa0.mensual)>0.011||Math.abs(Math.abs(c.igv)-tarifa0.mensual*tarifa0.igv/100)>0.011)&&<span className="badge red" style={{marginLeft:6}}>≠ contrato ({fmt(tarifa0.mensual)} + IGV)</span>}</td><td style={{color:c.depositado<0?"var(--red)":"var(--green)"}}>{fmt(c.depositado)}</td></tr>)}</tbody>
           </table></div>}
           <div style={{fontSize:12,color:"var(--muted)",marginTop:8,lineHeight:1.6}}>
             Alquiler de POS: {mensual.length} cobro(s) por {fmt(-mensual.reduce((s,c)=>s+c.depositado,0))} (IGV incluido; contrato: S/ {tarifa0.mensual.toFixed(2)} + IGV por terminal). Traslados de deuda: neto {fmt(traslados.reduce((s,c)=>s+c.depositado,0))}. Total de otros movimientos: {fmt(cargosTot)}.
@@ -7180,6 +7181,8 @@ async function descargarBase64(url){
 const LECTURA_EN_CURSO=new Set();
 const LECTURA_INTENTADA=new Set(); // las ya intentadas en esta sesión no se reintentan solas
 let LECTURA_COLA_ACTIVA=false;
+let LECTURA_AVISO=null; // función que avisa cuando la IA termina de leer una foto
+const setLecturaAviso=(fn)=>{LECTURA_AVISO=fn;};
 const reiniciarLecturas=()=>{LECTURA_EN_CURSO.clear();LECTURA_INTENTADA.clear();LECTURA_COLA_ACTIVA=false;};
 
 async function leerFotoEnSegundoPlano(f,recargar,avisar){
@@ -7194,6 +7197,7 @@ async function leerFotoEnSegundoPlano(f,recargar,avisar){
     if(!Array.isArray(json.espirales)||json.espirales.length===0)throw new Error("No se detectaron números de selección en la foto (muy lejos, borrosa o con reflejos).");
     const {error}=await supabase.from("fotos_maquina").update({lectura:json.espirales,lectura_modelo:json.modelo||null,lectura_error:null,lectura_en:new Date().toISOString()}).eq("id",f.id);
     if(error)throw error;
+    try{if(LECTURA_AVISO)LECTURA_AVISO(f,json.espirales.length);}catch(_){/* nada */}
   }catch(err){
     const msg=err.name==="AbortError"?"tardó demasiado en responder":(err.message||String(err));
     try{await supabase.from("fotos_maquina").update({lectura_error:msg,lectura_en:new Date().toISOString()}).eq("id",f.id);}catch(_){/* nada */}
@@ -7350,6 +7354,11 @@ function Planograma({data,save,del,sesionUsuario=null,maqsFiltro=null,maqInicial
       setPaso(3);
     }catch(err){
       console.error("Error analizando foto:",err);
+      if(!modoLeer&&imagenUrl&&!fechaPasadaInvalida){
+        clearTimeout(corte);setAnalizando(false);
+        await guardarFoto("La IA no pudo leerla ahora ("+(err.name==="AbortError"?"tardó demasiado":/429|cuota|quota/i.test(err.message||"")?"sin cuota o saturada":/503|demanda/i.test(err.message||"")?"servidor saturado":"error")+"). Se intentará de nuevo en Fotos por leer.");
+        return;
+      }
       setErrorAnalisis(
         err.name==="AbortError"?"El análisis tardó demasiado (más de 2 minutos). Intenta de nuevo o registra manualmente."
         :err.name==="TypeError"?"No hay conexión con el servidor. Revisa tu internet e intenta de nuevo."
@@ -7363,7 +7372,7 @@ function Planograma({data,save,del,sesionUsuario=null,maqsFiltro=null,maqInicial
   const buscarCatalogo=(nombre)=>(data.productos||[]).find(p=>(p.nombre||"").trim().toLowerCase()===String(nombre||"").trim().toLowerCase());
 
   // Guarda la foto en el almacenamiento y la deja registrada para que otro usuario la lea
-  const guardarFoto=async()=>{
+  const guardarFoto=async(avisoGuardado="")=>{
     if(!imagenUrl||guardandoFoto||fechaPasadaInvalida)return;
     setGuardandoFoto(true);setErrorFoto("");
     let ruta=null,subida=false,insertada=false;
@@ -7371,23 +7380,30 @@ function Planograma({data,save,del,sesionUsuario=null,maqsFiltro=null,maqInicial
       const ahora=momentoFoto();
       const id=uid();
       const blob=await (await fetch(imagenUrl)).blob();
+      let hash=null;
+      try{const buf=await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());hash=Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,"0")).join("");}catch(_){/* sin hash: no se puede comparar */}
+      if(hash){
+        const {data:ya}=await supabase.from("fotos_maquina").select("fecha,hora,usuario_nombre").eq("hash",hash).limit(1);
+        if(ya&&ya.length)throw new Error("DUP|"+ya[0].fecha+" "+String(ya[0].hora||"").slice(0,5)+(ya[0].usuario_nombre?" por "+ya[0].usuario_nombre:""));
+      }
       ruta=(maqId||"sin-maquina")+"/"+ahora.fecha+"_"+ahora.hora.replace(/:/g,"")+"_"+String(id).slice(0,8)+".jpg";
       const {error:eSub}=await supabase.storage.from("fotos-maquinas").upload(ruta,blob,{contentType:"image/jpeg",upsert:false});
       if(eSub)throw eSub;
       subida=true;
       const url=supabase.storage.from("fotos-maquinas").getPublicUrl(ruta).data.publicUrl;
-      const fila={id,maquinaId:maqId||null,fecha:ahora.fecha,hora:ahora.hora,usuarioId:sesionUsuario?.id||null,usuarioNombre:sesionUsuario?.nombre||"",ruta,url,estado:"pendiente"};
+      const fila={id,maquinaId:maqId||null,fecha:ahora.fecha,hora:ahora.hora,usuarioId:sesionUsuario?.id||null,usuarioNombre:sesionUsuario?.nombre||"",ruta,url,estado:"pendiente",hash};
       const {error:eIns}=await supabase.from("fotos_maquina").insert(toSnake(fila));
       if(eIns)throw eIns;
       insertada=true;
-      setFotoGuardada(fila);
+      setFotoGuardada({...fila,avisoIA:avisoGuardado||""});
       setFotoPasada(false);setFechaPasada("");
       setPaso(5);
       if(recargar){try{await recargar();}catch(_){/* la foto ya quedó guardada */}}
     }catch(err){
       console.error("Error guardando foto:",err);
       if(ruta&&subida&&!insertada)Promise.resolve(supabase.storage.from("fotos-maquinas").remove([ruta])).catch(()=>{}); // no dejar archivos huérfanos
-      setErrorFoto("No se pudo guardar la foto: "+(err.message||JSON.stringify(err))+". Revisa tu internet e intenta de nuevo.");
+      const dup=String(err.message||"").startsWith("DUP|")||err.code==="23505";
+      setErrorFoto(dup?"⛔ Foto repetida: esta misma foto ya fue subida"+(String(err.message||"").startsWith("DUP|")?" el "+String(err.message).slice(4):"")+". No se registró otra vez.":"No se pudo guardar la foto: "+(err.message||JSON.stringify(err))+". Revisa tu internet e intenta de nuevo.");
     }finally{
       setGuardandoFoto(false);
     }
@@ -7642,7 +7658,7 @@ function Planograma({data,save,del,sesionUsuario=null,maqsFiltro=null,maqInicial
                 </label>
               )}
               {soloGuardar
-                ?<button className="btn btn-primary" onClick={guardarFoto} disabled={guardandoFoto||fechaPasadaInvalida} style={{flex:2,justifyContent:"center",padding:12,fontSize:14,minWidth:200}}>{guardandoFoto?"⏳ Guardando...":"💾 Guardar foto"}</button>
+                ?<button className="btn btn-primary" onClick={()=>guardarFoto()} disabled={guardandoFoto||fechaPasadaInvalida} style={{flex:2,justifyContent:"center",padding:12,fontSize:14,minWidth:200}}>{guardandoFoto?"⏳ Guardando...":"💾 Guardar foto"}</button>
                 :<>
                   {tieneLectura
                     ?<>
@@ -7650,7 +7666,7 @@ function Planograma({data,save,del,sesionUsuario=null,maqsFiltro=null,maqInicial
                       <button className="btn btn-secondary" onClick={analizarFoto} disabled={!maqId} style={{flex:1,justifyContent:"center",minWidth:140}}>🔄 Leer de nuevo</button>
                     </>
                     :<button className="btn btn-primary" onClick={analizarFoto} disabled={!maqId||fechaPasadaInvalida} style={{flex:2,justifyContent:"center",padding:12,fontSize:14,minWidth:200}}>✅ Se ve bien — Analizar</button>}
-                  {!modoLeer&&<button className="btn btn-secondary" onClick={guardarFoto} disabled={guardandoFoto||fechaPasadaInvalida} style={{flex:1,justifyContent:"center",minWidth:160}}>{guardandoFoto?"⏳ Guardando...":"💾 Guardar para leer después"}</button>}
+                  {!modoLeer&&<button className="btn btn-secondary" onClick={()=>guardarFoto()} disabled={guardandoFoto||fechaPasadaInvalida} style={{flex:1,justifyContent:"center",minWidth:160}}>{guardandoFoto?"⏳ Guardando...":"💾 Guardar para leer después"}</button>}
                 </>}
             </div>
             {!soloGuardar&&!maqId&&<div style={{fontSize:11,color:"var(--muted)",marginTop:8}}>{tieneLectura?"Elige la máquina para ver la lectura.":"Elige la máquina para poder analizar la foto."}</div>}
@@ -7788,7 +7804,7 @@ function Planograma({data,save,del,sesionUsuario=null,maqsFiltro=null,maqInicial
             <div style={{fontSize:60,marginBottom:16}}>📷</div>
             <div style={{fontSize:18,fontWeight:800,color:"var(--green)",marginBottom:8}}>¡Foto guardada!</div>
             <div style={{fontSize:13,color:"var(--muted)",marginBottom:6}}>{String(((data.maquinas||[]).find(m=>m.id===fotoGuardada.maquinaId)||{}).nombre||"Sin máquina asignada").trim()} · {fotoGuardada.fecha} · {String(fotoGuardada.hora||"").slice(0,5)}</div>
-            <div style={{fontSize:12,color:"var(--muted)",marginBottom:24}}>Quedó registrada. Un administrador la leerá después para identificar los productos de cada número.</div>
+            <div style={{fontSize:12,color:"var(--muted)",marginBottom:24}}>{fotoGuardada.avisoIA?<b>{fotoGuardada.avisoIA} </b>:null}Quedó registrada y no se puede subir dos veces. Se leerá después para identificar los productos de cada número; cuando la IA la lea, saldrá un aviso para que la revises.</div>
             <button className="btn btn-primary" onClick={resetear}>📸 Subir la foto de otra máquina</button>
           </div>
         </div>
@@ -10058,6 +10074,16 @@ const idsPermitidos=(rol,rolId,roles)=>{
   return ids.filter(id=>r.modulos.includes(id)||(id==="productos"&&r.modulos.includes("stock")));
 };
 
+function LectorFotosFondo({data,recargar}){
+  const pend=((data&&data.fotosMaquina)||[]).filter(f=>f.estado==="pendiente");
+  const clave=pend.map(f=>f.id+(f.lectura?"L":"")+(f.lecturaError?"E":"")).join(",");
+  useEffect(()=>{
+    setLecturaAviso((f,n)=>{const m=((data&&data.maquinas)||[]).find(x=>x.id===f.maquinaId);notificar("🤖 La IA leyó la foto"+(m?" de "+String(m.nombre).trim():"")+" ("+n+" selecciones). Revísala en Fotos por leer.");});
+    if(pend.length)procesarColaLecturas(pend,recargar,null);
+    return()=>setLecturaAviso(null);
+  },[clave]);
+  return null;
+}
 export default function App(){
   const{data:dataBruta,save,saveMulti,del,syncing,pausePolling,resumePolling,loadAll}=useFirebase();
   setContratosPos(dataBruta?.contratosPos); // las tarifas del contrato quedan disponibles para todos los cálculos de esta pantalla
@@ -10223,6 +10249,7 @@ export default function App(){
     <><style>{css}</style>
     <div className="app">
       <ToastHost/>
+      {(esAdmin||esAlmacenero)&&data&&<LectorFotosFondo data={data} recargar={()=>loadAll(true)}/>}
       <div className={`sidebar-overlay ${sidebarOpen?"open":""}`} onClick={cerrar}/>
       <aside className={`sidebar ${sidebarOpen?"open":""}`}>
         <div className="sidebar-logo">
