@@ -3589,6 +3589,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
   const EF={zona:"",nombre:"",ubicacion:"",alquiler:"",comercioAtento:"",conPos:false,comisionPos:String(COMISION_POS_DEFECTO),contratoPosId:"",simMensual:"20",pagoPos:"",pagoTelemetria:"",fechaInversion:"",margenGanancia:"40",costoInversion:"",tipo:"expendedora",activa:true};const [form,setForm]=useState(EF);
   const doSave=async()=>{
     if(!form.nombre||(form.activa&&!form.ubicacion))return;
+    if((data.zonas||[]).length>0&&!form.zona){alert("Elige la zona de operación de la máquina.");return;}
     if(editando&&!!editando.activa!==!!form.activa&&!window.confirm("¿Estás seguro de que deseas cambiar la actividad de esta máquina de "+(editando.activa?"Trabajando":"Parada")+" a "+(form.activa?"Trabajando":"Parada")+"?"))return;
     const quiereCafetera=form.tipo==="cafetera";const maqExistente=editando;
     setModal(false);setForm(EF);setEditando(null);
@@ -3640,7 +3641,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
         </div>);
       })()}
       <div className="section">
-        <div className="section-header"><h3>Máquinas registradas</h3><button className="btn btn-primary btn-sm" onClick={()=>{setForm(EF);setEditando(null);setModal(true);}}><Icon name="plus" size={13}/> Agregar</button></div>
+        <div className="section-header"><h3>Máquinas registradas</h3><button className="btn btn-primary btn-sm" onClick={()=>{setForm({...EF,zona:data.zonaActual?data.zonaActual.nombre:""});setEditando(null);setModal(true);}}><Icon name="plus" size={13}/> Agregar</button></div>
         <div style={{display:"flex",gap:6,flexWrap:"wrap",padding:"0 14px 10px",alignItems:"center",fontSize:12,color:"var(--muted)"}}>
           Mostrar:
           {[["todas","Todas",data.maquinas.length],["expendedoras","🥤 Expendedoras",data.maquinas.filter(m=>!esCaf(m)).length],["cafeteras","☕ Cafeteras",data.maquinas.filter(esCaf).length]].map(([k,l,n])=>(
@@ -3653,7 +3654,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
             <td style={{color:"var(--muted)",fontWeight:700}}>{i+1}</td>
             <td><strong>{m.nombre}</strong></td>
             <td>{(m.tipo==="cafetera"||(data.cafeteras||[]).some(c=>c.maquinaId===m.id))?<span className="badge amber">☕ Cafetera</span>:<span className="badge">🥤 Expendedora</span>}</td>
-            <td style={{fontSize:11,color:"var(--muted)"}}>{m.ubicacion||"Por definir"}</td>
+            <td style={{fontSize:11,color:"var(--muted)"}}>{m.ubicacion||"Por definir"}{(data.zonas||[]).length>1&&<div><span className="badge" style={{fontSize:9}}>{zonaDe(m)}</span></div>}</td>
             {puedeVerAlquiler&&<td style={{color:"var(--red)"}}>{fmt(m.alquiler)}</td>}
             <td>{m.margenGanancia!=null?m.margenGanancia:40}%</td>
             <td><div onClick={()=>save("maquinas",m.id,{...m,conPos:!m.conPos,comisionPos:!m.conPos?(+m.comisionPos||COMISION_POS_DEFECTO):(+m.comisionPos||0)})} title="Toca para cambiar entre Con POS y Sin POS" style={{cursor:"pointer",display:"inline-block"}}>{m.conPos?<span className="badge blue">POS {+m.comisionPos||0}%</span>:<span className="badge" style={{opacity:.7}}>Sin POS</span>}</div></td>
@@ -3677,7 +3678,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
           </div>
           <div style={{fontSize:11,color:"var(--muted)",marginTop:4}}>{form.activa?"La máquina está instalada y vendiendo.":"Parada: queda registrada sin ubicación obligatoria y no cuenta en Dashboard, rentabilidad ni alquiler. Cuando encuentres lugar, edítala y cámbiala a Trabajando."}</div>
         </div>
-        {(data.zonas||[]).length>1&&<div className="form-group"><label>Zona de operación</label><select value={form.zona||""} onChange={e=>setForm({...form,zona:e.target.value})}><option value="">{data.zonaActual?data.zonaActual.nombre+" (zona actual)":ZONA_DEF+" (por defecto)"}</option>{data.zonas.map(z=><option key={z.id} value={z.nombre}>{z.nombre}</option>)}</select></div>}
+        {(data.zonas||[]).length>0&&<div className="form-group"><label>Zona de operación *</label><select value={form.zona||""} onChange={e=>setForm({...form,zona:e.target.value})} style={!form.zona?{borderColor:"var(--red)"}:undefined}><option value="">Elegir zona…</option>{data.zonas.map(z=><option key={z.id} value={z.nombre}>{z.nombre}</option>)}</select><div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>La máquina solo aparece y trabaja dentro de esta zona.</div></div>}
         <div className="form-group"><label>Ubicación{!form.activa&&" (opcional mientras esté parada)"}</label><input value={form.ubicacion} onChange={e=>setForm({...form,ubicacion:e.target.value})} placeholder={form.activa?"Ej: CC Real Plaza - Piso 2":"Por definir"}/></div>
         <div className="form-group"><label>Alquiler mensual (S/)</label><input type="number" step="0.01" value={form.alquiler} onChange={e=>setForm({...form,alquiler:e.target.value})}/></div>
         <div className="form-group"><label>Costo de la máquina / inversión (S/)</label><input type="number" step="0.01" min="0" value={form.costoInversion} onChange={e=>setForm({...form,costoInversion:e.target.value})} placeholder="Lo que costó comprar e instalar la máquina"/>
@@ -6575,14 +6576,14 @@ function GestionUsuarios({data,save,del}){
   const [confirmDel,setConfirmDel]=useState(null);
   const [busqueda,setBusqueda]=useState("");
   const [linkCopiado,setLinkCopiado]=useState(null);
-  const EF={nombre:"",dni:"",rol:"abastecedor",rolId:"",password:"",crearPass:true,sueldo:"",tieneAcceso:true,telefono:"",turno:TURNOS[0],fechaIngreso:today(),notas:""};
+  const EF={zonas:[],nombre:"",dni:"",rol:"abastecedor",rolId:"",password:"",crearPass:true,sueldo:"",tieneAcceso:true,telefono:"",turno:TURNOS[0],fechaIngreso:today(),notas:""};
   const [form,setForm]=useState(EF);
   const generarToken=()=>Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
   const baseUrl=window.location.origin+window.location.pathname;
   const doSave=async()=>{
     if(!form.nombre||!form.dni)return;
     setModal(false);setForm(EF);setEditando(null);
-    const extra={sueldo:+form.sueldo||0,telefono:form.telefono||"",turno:form.turno||"",fechaIngreso:form.fechaIngreso||null,notas:form.notas||"",tieneAcceso:!!form.tieneAcceso};
+    const extra={zonas:(form.zonas||[]).join(","),sueldo:+form.sueldo||0,telefono:form.telefono||"",turno:form.turno||"",fechaIngreso:form.fechaIngreso||null,notas:form.notas||"",tieneAcceso:!!form.tieneAcceso};
     if(editando){
       const upd={...editando,nombre:form.nombre,dni:form.dni,rol:form.rol,rolId:form.tieneAcceso?(form.rolId||null):null,...extra};
       if(form.tieneAcceso&&form.password)upd.password=form.password;
@@ -6598,7 +6599,7 @@ function GestionUsuarios({data,save,del}){
     }
   };
   // Al editar se carga TODO, incluido el rol personalizado (antes se perdía al guardar)
-  const abrirEditar=(u)=>{setForm({nombre:u.nombre||"",dni:u.dni||"",rol:u.rol,rolId:u.rolId||"",password:"",crearPass:true,sueldo:u.sueldo?String(u.sueldo):"",tieneAcceso:u.tieneAcceso!==false,telefono:u.telefono||"",turno:u.turno||TURNOS[0],fechaIngreso:u.fechaIngreso||today(),notas:u.notas||""});setEditando(u);setModal(true);};
+  const abrirEditar=(u)=>{setForm({zonas:String(u.zonas||"").split(",").map(x=>x.trim()).filter(Boolean),nombre:u.nombre||"",dni:u.dni||"",rol:u.rol,rolId:u.rolId||"",password:"",crearPass:true,sueldo:u.sueldo?String(u.sueldo):"",tieneAcceso:u.tieneAcceso!==false,telefono:u.telefono||"",turno:u.turno||TURNOS[0],fechaIngreso:u.fechaIngreso||today(),notas:u.notas||""});setEditando(u);setModal(true);};
   const rolesPers=(data.roles||[]).filter(r=>!['rol_admin','rol_abastecedor','rol_almacenero'].includes(r.id)&&r.activo!==false);
   const copiarLink=(u)=>{
     const link=baseUrl+"?registro="+u.token;
@@ -6638,6 +6639,7 @@ function GestionUsuarios({data,save,del}){
                     <div style={{display:"flex",alignItems:"center",gap:8,marginTop:3,flexWrap:"wrap"}}>
                       <span style={{fontSize:11,color:"var(--muted)"}}>DNI: <strong>{u.dni}</strong></span>
                       <span className="badge blue">{u.rol}</span>
+                      <span className="badge" title="Zonas con acceso">📍 {String(u.zonas||"").trim()?String(u.zonas).split(",").join(" · "):"Todas las zonas"}</span>
                       <span style={{fontSize:11,color:"var(--muted)"}}>Sueldo: <strong>{u.sueldo>0?fmt(u.sueldo):"sin definir"}</strong></span>
                       {u.telefono&&<span style={{fontSize:11,color:"var(--muted)"}}>📞 {u.telefono}</span>}
                       {u.turno&&<span style={{fontSize:11,color:"var(--muted)"}}>{u.turno}</span>}
@@ -6692,6 +6694,9 @@ function GestionUsuarios({data,save,del}){
           <div className="form-group"><label>Fecha de ingreso</label><input type="date" value={form.fechaIngreso} onChange={e=>setForm({...form,fechaIngreso:e.target.value})}/></div>
           <div className="form-group"><label>Notas (opcional)</label><input value={form.notas} onChange={e=>setForm({...form,notas:e.target.value})}/></div>
         </div>
+        {(data.zonas||[]).length>0&&<div className="form-group"><label>Zonas con acceso</label>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>{data.zonas.map(z=>{const on=(form.zonas||[]).includes(z.nombre);return(<label key={z.id} style={{display:"inline-flex",alignItems:"center",gap:6,padding:"7px 12px",border:"1px solid "+(on?"var(--accent)":"rgba(245,158,11,.3)"),background:on?"rgba(245,158,11,.12)":"#fff",borderRadius:8,cursor:"pointer",fontSize:13,textTransform:"none",letterSpacing:0,fontWeight:600,color:"var(--text)"}}><input type="checkbox" checked={on} onChange={()=>setForm({...form,zonas:on?form.zonas.filter(x=>x!==z.nombre):[...(form.zonas||[]),z.nombre]})} style={{width:15,height:15}}/>{z.nombre}</label>);})}</div>
+          <div style={{fontSize:10,color:"var(--muted)",marginTop:4}}>Si no marcas ninguna, el usuario ve todas las zonas. Si marcas una o más, solo verá esas.</div></div>}
         <div className="form-group"><label>Sueldo mensual (S/)</label><input type="number" step="0.01" min="0" value={form.sueldo} onChange={e=>setForm({...form,sueldo:e.target.value})} placeholder="Ej: 1500.00"/></div>
         <div className="form-group"><label>Rol base</label>
           <select value={form.rol} onChange={e=>{const nb=e.target.value;const r=(data.roles||[]).find(x=>x.id===form.rolId);setForm({...form,rol:nb,rolId:r&&r.rolBase===nb?form.rolId:""});}}>
@@ -10626,6 +10631,38 @@ function LectorFotosFondo({data,recargar}){
   },[clave]);
   return null;
 }
+function SelectorZona({zonas,maquinas,valor,onChange,permitidas}){
+  const [abierto,setAbierto]=useState(false);
+  const ref=useRef(null);
+  useEffect(()=>{
+    if(!abierto)return;
+    const fuera=(e)=>{if(ref.current&&!ref.current.contains(e.target))setAbierto(false);};
+    document.addEventListener("mousedown",fuera);document.addEventListener("touchstart",fuera);
+    return()=>{document.removeEventListener("mousedown",fuera);document.removeEventListener("touchstart",fuera);};
+  },[abierto]);
+  const lista=zonas.filter(z=>!permitidas.length||permitidas.includes(z.nombre));
+  const opciones=[...(permitidas.length?[]:[{id:"todas",nombre:"todas",titulo:"Todas las zonas",sub:maquinas.filter(m=>m.activa!==false).length+" máquinas activas",ico:"🌎"}]),
+    ...lista.map(z=>({id:z.id,nombre:z.nombre,titulo:z.nombre,sub:maquinas.filter(m=>zonaDe(m)===z.nombre&&m.activa!==false).length+" máquinas activas"+(z.modelo==="tienda"?" · con minimarket":""),ico:z.modelo==="tienda"?"⛏️":"📍"}))];
+  const act=opciones.find(o=>o.nombre===valor)||opciones[0];
+  return(
+    <div ref={ref} style={{padding:"8px 14px 4px",position:"relative"}}>
+      <div style={{fontSize:9,fontWeight:700,color:"#64748b",textTransform:"uppercase",letterSpacing:".08em",marginBottom:5}}>Zona de operación</div>
+      <button type="button" onClick={()=>setAbierto(a=>!a)} style={{width:"100%",display:"flex",alignItems:"center",gap:10,padding:"9px 11px",borderRadius:10,background:"linear-gradient(135deg,#1a2235,#16202f)",border:"1px solid "+(abierto||valor!=="todas"?"var(--accent)":"#1e2d45"),boxShadow:abierto?"0 0 0 3px rgba(245,158,11,.15)":"none",cursor:"pointer",textAlign:"left",fontFamily:"inherit",transition:"all .15s"}}>
+        <span style={{width:30,height:30,borderRadius:8,background:"rgba(245,158,11,.14)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,flexShrink:0}}>{act.ico}</span>
+        <span style={{flex:1,minWidth:0}}><span style={{display:"block",color:"#f1f5f9",fontSize:13,fontWeight:700,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{act.titulo}</span><span style={{display:"block",color:"#64748b",fontSize:10,marginTop:1}}>{act.sub}</span></span>
+        <span style={{color:"#64748b",fontSize:11,transform:abierto?"rotate(180deg)":"none",transition:"transform .15s"}}>▼</span>
+      </button>
+      {abierto&&<div style={{position:"absolute",left:14,right:14,top:"calc(100% - 2px)",zIndex:60,background:"#111a2b",border:"1px solid #243450",borderRadius:12,padding:6,boxShadow:"0 12px 30px rgba(0,0,0,.45)"}}>
+        {opciones.map(o=>{const on=o.nombre===act.nombre;return(
+          <button type="button" key={o.id} onClick={()=>{onChange(o.nombre);setAbierto(false);}} style={{width:"100%",display:"flex",alignItems:"center",gap:10,padding:"8px 9px",borderRadius:8,background:on?"rgba(245,158,11,.14)":"transparent",border:"none",cursor:"pointer",textAlign:"left",fontFamily:"inherit"}} onMouseEnter={e=>{if(!on)e.currentTarget.style.background="rgba(255,255,255,.05)";}} onMouseLeave={e=>{if(!on)e.currentTarget.style.background="transparent";}}>
+            <span style={{width:28,height:28,borderRadius:7,background:"rgba(255,255,255,.06)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:15,flexShrink:0}}>{o.ico}</span>
+            <span style={{flex:1,minWidth:0}}><span style={{display:"block",color:on?"var(--accent)":"#e2e8f0",fontSize:13,fontWeight:700}}>{o.titulo}</span><span style={{display:"block",color:"#64748b",fontSize:10}}>{o.sub}</span></span>
+            {on&&<span style={{color:"var(--accent)",fontSize:14,fontWeight:800}}>✓</span>}
+          </button>);})}
+      </div>}
+    </div>
+  );
+}
 export default function App(){
   const{data:dataCruda,save,saveMulti,del,syncing,pausePolling,resumePolling,loadAll}=useFirebase();
   const [zona,setZonaSt]=useState(()=>{try{return localStorage.getItem("gamar_zona")||"todas";}catch(e){return "todas";}});
@@ -10651,6 +10688,10 @@ export default function App(){
   const cerrar=()=>setSidebarOpen(false);
   const navegar=(id)=>{setTab(id);cerrar();};
   const [sesionUsuario,setSesionUsuario]=useState(()=>leerSesion()?.usuario||null);
+  // Zonas a las que tiene acceso el usuario (vacío = todas). Se lee de su ficha actual para que un cambio del admin se aplique enseguida.
+  const zonasPermitidas=(()=>{const u=(dataCruda?.usuarios||[]).find(x=>sesionUsuario&&x.id===sesionUsuario.id)||sesionUsuario;return String(u?.zonas||"").split(",").map(x=>x.trim()).filter(Boolean);})();
+  const zonasPermKey=zonasPermitidas.join("|");
+  useEffect(()=>{if(dataCruda&&Array.isArray(dataCruda.zonas)&&zonasPermitidas.length&&!zonasPermitidas.includes(zona))setZona(zonasPermitidas[0]);},[dataCruda,zona,zonasPermKey]);
   const [vistaLotes,setVistaLotes]=useState(null);
   const [bannerVencOculto,setBannerVencOculto]=useState(false);
   const [bannerVentasOculto,setBannerVentasOculto]=useState(false);
@@ -10807,10 +10848,8 @@ export default function App(){
           <Logo/>
           <button style={{background:"none",border:"none",color:"var(--muted)",cursor:"pointer",padding:4,display:"flex"}} onClick={cerrar}><Icon name="close" size={18}/></button>
         </div>
-        {(dataCruda?.zonas||[]).length>1&&<div style={{padding:"8px 14px 2px"}}><div style={{fontSize:9,fontWeight:700,color:"#64748b",textTransform:"uppercase",letterSpacing:".08em",marginBottom:4}}>Zona de operación</div>
-          <select value={zona} onChange={e=>setZona(e.target.value)} style={{width:"100%",padding:"8px 10px",borderRadius:8,background:"#1a2235",color:"#f1f5f9",border:"1px solid "+(zona==="todas"?"#1e2d45":"var(--accent)"),fontSize:13,fontWeight:600,fontFamily:"inherit"}}>
-            <option value="todas">🌎 Todas las zonas</option>{dataCruda.zonas.map(z=><option key={z.id} value={z.nombre}>{z.modelo==="tienda"?"⛏️":"📍"} {z.nombre}</option>)}
-          </select></div>}
+        {(dataCruda?.zonas||[]).length>1&&zonasPermitidas.length!==1&&<SelectorZona zonas={dataCruda.zonas} maquinas={dataCruda.maquinas||[]} valor={zona} onChange={setZona} permitidas={zonasPermitidas}/>}
+        {zonasPermitidas.length===1&&<div style={{padding:"8px 14px 2px",fontSize:12,color:"#f1f5f9",fontWeight:600}}>📍 Zona: {zonasPermitidas[0]}</div>}
         <div className="sidebar-role">{ROL_ICONO[rolUsuario]||ROL_ICONO[usuario]} <span style={{display:"flex",flexDirection:"column",gap:1}}><strong style={{color:"#e2e8f0",fontSize:12}}>{nombreUsuario}</strong><span style={{color:"#64748b",fontSize:10,textTransform:"capitalize"}}>{rolUsuario}</span></span></div>
         <nav className="nav">
           {menu.map((item,i)=>item.section
