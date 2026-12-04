@@ -311,6 +311,8 @@ const CloseBtn=({onClick})=>(
 const TABLE_MAP={
   productos:'productos',
   zonas:'zonas',
+  creditos:'creditos',
+  creditosCuotas:'creditos_cuotas',
   proveedores:'proveedores',
   maquinas:'maquinas',
   stock:'stock',
@@ -395,7 +397,7 @@ function useFirebase(){
       const tables=['productos','proveedores','maquinas','stock','traslados','ventas',
         'cobranzas','gastos','sugerencias','devoluciones','stock_maquina','sencillo',
         'tickets','productos_eco','personal','usuarios','listas_precios','cafeteras',
-        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor','depositos_pos','presupuestos','zonas'];
+        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor','depositos_pos','presupuestos','zonas','creditos','creditos_cuotas'];
       // Supabase devuelve máx. 1000 filas por consulta: se pide por páginas para no perder ventas
       const traerTodo=async(t)=>{
         const cols=t==='ventas_atento'?COLS_ATENTO:'*';
@@ -424,14 +426,14 @@ function useFirebase(){
       const [productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,stockMaquina,sencillo,
         tickets,productosEco,personal,usuarios,listasPrecios,cafeteras,
-        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas]=results.map(r=>toCamel(r.data||[]));
+        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas]=results.map(r=>toCamel(r.data||[]));
 
       if(!mountedRef.current)return;
       const newData={
         productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,
         stockMaquina,sencillo,tickets,productosEco,personal,
-        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,
+        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas,
         horario:horarioObj,
       };
       // Solo actualiza si los datos cambiaron — evita re-renders innecesarios que cierran modales
@@ -2515,9 +2517,11 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
   };
   const sinFechaInv=maqs.filter(m=>(+m.costoInversion||0)+(+m.pagoPos||0)+(+m.pagoTelemetria||0)>0&&!m.fechaInversion);
   const totSinFecha=sinFechaInv.reduce((a,m)=>a+inversionTotal(m),0);
+  // Créditos bancarios: son de toda la empresa, así que solo se ven con «Todas las zonas» y para el administrador
+  const verCred=!data.zonaActual&&sesionUsuario?.rol==="admin";
   const R=useMemo(()=>{
     const M={};let futuras=0;
-    const nuevo=()=>({ef:0,elec:0,cob:0,caf:0,compras:0,pagoProv:0,gastos:0,dev:0,inv:0,comi:0,alq:0,pos:0,sue:0});
+    const nuevo=()=>({ef:0,elec:0,cob:0,caf:0,cred:0,compras:0,pagoProv:0,gastos:0,dev:0,inv:0,comi:0,alq:0,pos:0,sue:0,cuo:0});
     const sem=(f)=>{const k=String(f||"").slice(0,7);if(k.length<7)return null;const w=Math.min(3,Math.floor((+String(f).slice(8,10)-1)/7));M[k]=M[k]||[nuevo(),nuevo(),nuevo(),nuevo()];return M[k][w];};
     const dentro=(f)=>f&&f<=hoy;
     (data.ventasAtento||[]).forEach(v=>{if(!maqIds.has(v.maquinaId)||!dentro(v.fecha))return;const x=sem(v.fecha);if(!x)return;
@@ -2542,6 +2546,10 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
     });
     (data.devolucionesClientes||[]).forEach(d=>{if(!dentro(d.fecha))return;const x=sem(d.fecha);if(x)x.dev+=+d.monto||0;});
     maqs.forEach(m=>{if(!m.fechaInversion||m.fechaInversion>hoy)return;const x=sem(m.fechaInversion);if(x)x.inv+=inversionTotal(m);});
+    if(verCred){
+      (data.creditos||[]).forEach(c=>{if(!(+c.montoPrestado>0)||!c.fechaDesembolso||c.fechaDesembolso>hoy)return;const x=sem(c.fechaDesembolso);if(x)x.cred+=+c.montoPrestado;});
+      (data.creditosCuotas||[]).forEach(q=>{if(!q.pagada||!q.fechaPago||q.fechaPago>hoy)return;const x=sem(q.fechaPago);if(x)x.cuo+=(+q.montoPagado||0);});
+    }
     const claves=Object.keys(M).sort();
     if(!claves.length)return{meses:[],futuras};
     // costos fijos mensuales: desde el primer mes con movimientos hasta el mes actual
@@ -2553,8 +2561,8 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
       M[k].forEach((x,i)=>{const p=dias[i]/dim;if(!rc.has("Alquiler de locales"))x.alq+=fijo.alq*p;if(!rc.has("POS, SIM y telemetría"))x.pos+=fijo.pos*p;if(!rc.has("Sueldos"))x.sue+=fijo.sue*p;});
       const y=+k.slice(0,4),mm=+k.slice(5,7);k=mm===12?(y+1)+"-01":y+"-"+String(mm+1).padStart(2,"0");
     }
-    const ent=(x)=>x.ef+x.elec+x.cob+x.caf;
-    const sal=(x)=>x.compras+x.pagoProv+x.gastos+x.dev+x.inv+x.comi+x.alq+x.pos+x.sue;
+    const ent=(x)=>x.ef+x.elec+x.cob+x.caf+x.cred;
+    const sal=(x)=>x.compras+x.pagoProv+x.gastos+x.dev+x.inv+x.comi+x.alq+x.pos+x.sue+x.cuo;
     let run=+saldo0||0;
     const meses=Object.keys(M).sort().map(k=>{
       const semanas=M[k].map(x=>({...x,ent:ent(x),sal:sal(x),neto:ent(x)-sal(x)}));
@@ -2563,7 +2571,7 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
       return{k,semanas,tot,ent:e,sal:sa,neto:e-sa,saldo:run};
     });
     return{meses,futuras};
-  },[data.ventasAtento,data.cobranzas,data.ventasCafeteras,data.lotes,data.pagosProveedor,data.gastos,data.devolucionesClientes,data.maquinas,data.usuarios,data.productos,data.proveedores,incIni,modoC,saldo0,hoy,t.tasa,t.fijo,t.igv]);
+  },[data.ventasAtento,data.cobranzas,data.ventasCafeteras,data.lotes,data.pagosProveedor,data.gastos,data.devolucionesClientes,data.maquinas,data.usuarios,data.productos,data.proveedores,data.creditos,data.creditosCuotas,verCred,incIni,modoC,saldo0,hoy,t.tasa,t.fijo,t.igv]);
   const anios=[...new Set([hoy.slice(0,4),...R.meses.map(m=>m.k.slice(0,4))])].sort();
   const vis=R.meses.filter(m=>m.k.startsWith(anio));
   const T=vis.reduce((a,m)=>({e:a.e+m.ent,s:a.s+m.sal}),{e:0,s:0});
@@ -2571,8 +2579,8 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
   const colorN=(v)=>({color:v<-0.005?"var(--red)":"var(--green)",fontWeight:700});
   const guardarSaldo=(v)=>{setSaldo0(v);try{localStorage.setItem("gamatic_saldo0",v);}catch(_){/* nada */}};
   const LINEAS=[
-    ["Entradas",null],["ef","Ventas en efectivo"],["elec","Ventas con tarjeta, Yape y QR"],["cob","Cobranzas (máquinas sin POS)"],["caf","Cafeteras"],
-    ["Salidas",null],["compras","Compras de mercadería"],["pagoProv","Pagos a proveedores"],["comi","Comisión del POS (estimada)"],["pos","Alquiler de POS y SIM"],["alq","Alquiler de los lugares"],["sue","Sueldos"],["gastos","Otras salidas (combustible, servicios…)"],["dev","Devoluciones a clientes"],["inv","Inversión (máquinas, POS, telemetría)"],
+    ["Entradas",null],["ef","Ventas en efectivo"],["elec","Ventas con tarjeta, Yape y QR"],["cob","Cobranzas (máquinas sin POS)"],["caf","Cafeteras"],...(verCred?[["cred","Créditos bancarios recibidos (desembolsos)"]]:[]),
+    ["Salidas",null],["compras","Compras de mercadería"],["pagoProv","Pagos a proveedores"],["comi","Comisión del POS (estimada)"],["pos","Alquiler de POS y SIM"],["alq","Alquiler de los lugares"],["sue","Sueldos"],["gastos","Otras salidas (combustible, servicios…)"],["dev","Devoluciones a clientes"],["inv","Inversión (máquinas, POS, telemetría)"],...(verCred?[["cuo","Cuotas de créditos bancarios pagadas"]]:[]),
   ];
   const registrarPago=async()=>{
     const p=prov.find(x=>x.id===pago.proveedorId);
@@ -2700,6 +2708,10 @@ function AlertasControl({data}){
   // 8. Datos con fecha rara
   const fut=[...(data.gastos||[]).filter(g=>g.fecha>hoy).map(g=>"salida «"+(g.proveedorNombre||g.descripcion)+"» del "+fechaDMY(g.fecha)),...(data.lotes||[]).filter(l=>l.fechaIngreso>hoy).slice(0,3).map(l=>"lote del "+fechaDMY(l.fechaIngreso))];
   if(fut.length)A.push({n:2,t:"Registros con fecha futura",d:fut.slice(0,5).join(" · ")+". Probablemente un error de digitación: corrígelo para que los reportes salgan bien."});
+  // 10. Cuotas de créditos bancarios (solo las ve el administrador: esta pantalla es de admin)
+  cuotasEnAlerta(data,7).forEach(q=>{const nom=(q.credito?.nombre||"Crédito")+" · cuota "+q.nro;
+    if(q.dias<0)A.push({n:1,t:"Cuota de crédito vencida: "+nom,d:fm(q.monto)+" venció el "+fechaDMY(q.fechaVenc)+" (hace "+(-q.dias)+" día(s)). Entra a Créditos bancarios y paga o corrige la fecha."});
+    else A.push({n:q.dias<=3?1:2,t:"Cuota de crédito "+(q.dias===0?"vence hoy":"vence en "+q.dias+" día(s)")+": "+nom,d:fm(q.monto)+" · "+fechaDMY(q.fechaVenc)+"."});});
   // 9. Fotos por leer
   const fp=(data.fotosMaquina||[]).filter(f=>f.estado==="pendiente").length;
   if(fp)A.push({n:3,t:fp+" foto(s) de recarga por leer",d:"Mientras no se lean, el costo de esas ventas se calcula estimado. Revisa Fotos por leer."});
@@ -2869,6 +2881,164 @@ function Zonas({data,dataZ,save,setZona}){
       </div>
       {edit&&<Form v={edit} setV={setEdit}/>}
       {nueva&&<Form v={nueva} setV={setNueva}/>}
+    </div>
+  );
+}
+// ─── Créditos bancarios (solo administrador): cuotas con vencimiento y alertas ───
+const sumarMeses=(iso,n)=>{const [y,m,d]=String(iso).split("-").map(Number);const t=new Date(y,m-1+n,1);const ult=new Date(t.getFullYear(),t.getMonth()+1,0).getDate();const p=x=>String(x).padStart(2,"0");return t.getFullYear()+"-"+p(t.getMonth()+1)+"-"+p(Math.min(d,ult));};
+const diasEntre=(a,b)=>Math.round((new Date(b+"T12:00:00")-new Date(a+"T12:00:00"))/86400000);
+// Cuotas que requieren atención: vencidas, o que vencen en los próximos 'dias' días
+function cuotasEnAlerta(data,dias=7){
+  const hoy=ahoraLocal().fecha;
+  const vivos=new Set((data.creditos||[]).filter(c=>c.estado!=="cancelado").map(c=>c.id));
+  return (data.creditosCuotas||[]).filter(q=>!q.pagada&&vivos.has(q.creditoId)&&q.fechaVenc&&diasEntre(hoy,q.fechaVenc)<=dias)
+    .map(q=>({...q,dias:diasEntre(hoy,q.fechaVenc),credito:(data.creditos||[]).find(c=>c.id===q.creditoId)}))
+    .sort((a,b)=>a.fechaVenc.localeCompare(b.fechaVenc));
+}
+function CreditosBancarios({data,save,del,sesionUsuario=null}){
+  const hoy=ahoraLocal().fecha;
+  const fm=(n)=>"S/ "+(+n||0).toLocaleString("es-PE",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const creditos=(data.creditos||[]).slice().sort((a,b)=>String(a.estado==="cancelado").localeCompare(String(b.estado==="cancelado"))||String(a.nombre).localeCompare(String(b.nombre)));
+  const cuotas=data.creditosCuotas||[];
+  const [abierto,setAbierto]=useState(null);
+  const [form,setForm]=useState(null);   // alta / edición de crédito
+  const [pago,setPago]=useState(null);   // {q,fecha,monto,nota}
+  const [edQ,setEdQ]=useState(null);     // editar una cuota
+  const [guardando,setGuardando]=useState(false);
+  const FORM0={nombre:"",banco:"",montoPrestado:"",fechaDesembolso:hoy,tasa:"",nCuotas:"12",montoCuota:"",primeraCuota:sumarMeses(hoy,1),nota:""};
+  const de=(cid)=>cuotas.filter(q=>q.creditoId===cid).sort((a,b)=>(a.nro||0)-(b.nro||0));
+  const estadoQ=(q)=>{if(q.pagada)return{t:"Pagada",c:"green"};const d=diasEntre(hoy,q.fechaVenc);
+    if(d<0)return{t:"Vencida hace "+(-d)+" d",c:"red"};if(d===0)return{t:"Vence hoy",c:"red"};if(d<=7)return{t:"Vence en "+d+" d",c:"amber"};return{t:"Al día · "+d+" d",c:"blue"};};
+  const alertas=cuotasEnAlerta(data,7);
+  const pend=cuotas.filter(q=>!q.pagada&&(data.creditos||[]).some(c=>c.id===q.creditoId&&c.estado!=="cancelado"));
+  const deuda=pend.reduce((a,q)=>a+(+q.monto||0),0);
+  const prox=pend.slice().sort((a,b)=>a.fechaVenc.localeCompare(b.fechaVenc))[0];
+  const mesK=hoy.slice(0,7);
+  const delMes=pend.filter(q=>q.fechaVenc.startsWith(mesK)).reduce((a,q)=>a+(+q.monto||0),0);
+  const guardar=async()=>{
+    const f=form;const n=Math.max(0,Math.floor(+f.nCuotas||0));
+    if(!f.nombre.trim()){alert("Ponle un nombre al crédito.");return;}
+    if(!f.editId&&(!(n>0)||!(+f.montoCuota>0)||!f.primeraCuota)){alert("Pon el número de cuotas, el monto de la cuota y la fecha de la primera cuota.");return;}
+    setGuardando(true);
+    try{
+      const id=f.editId||uid();
+      const base=f.editId?(creditos.find(c=>c.id===f.editId)||{}):{};
+      await save("creditos",id,{...base,id,nombre:f.nombre.trim(),banco:f.banco.trim(),montoPrestado:+f.montoPrestado||0,fechaDesembolso:f.fechaDesembolso||null,tasa:f.tasa===""?null:+f.tasa,nCuotas:f.editId?(base.nCuotas||0):n,montoCuota:f.editId?(base.montoCuota||0):+f.montoCuota,primeraCuota:f.editId?(base.primeraCuota||null):f.primeraCuota,estado:base.estado||"activo",nota:f.nota||""});
+      if(!f.editId){for(let i=0;i<n;i++){const qid=uid();await save("creditosCuotas",qid,{id:qid,creditoId:id,nro:i+1,fechaVenc:sumarMeses(f.primeraCuota,i),monto:+f.montoCuota,pagada:false});}}
+      setForm(null);notificar(f.editId?"Crédito actualizado":"Crédito registrado con sus "+n+" cuotas");
+    }catch(e){alert("No se pudo guardar: "+(e.message||e));}
+    setGuardando(false);
+  };
+  const eliminar=async(c)=>{
+    if(!window.confirm("¿Eliminar el crédito «"+c.nombre+"» y todas sus cuotas? Esto no se puede deshacer."))return;
+    for(const q of de(c.id))await del("creditosCuotas",q.id);
+    await del("creditos",c.id);notificar("Crédito eliminado");
+  };
+  const confirmarPago=async()=>{
+    const q=pago.q;if(!(+pago.monto>=0)||!pago.fecha){alert("Pon la fecha y el monto pagado.");return;}
+    await save("creditosCuotas",q.id,{...q,pagada:true,fechaPago:pago.fecha,montoPagado:+pago.monto,nota:pago.nota||q.nota||""});
+    setPago(null);notificar("Cuota "+q.nro+" pagada");
+  };
+  const deshacer=async(q)=>{if(!window.confirm("¿Marcar esta cuota como NO pagada?"))return;await save("creditosCuotas",q.id,{...q,pagada:false,fechaPago:null,montoPagado:null});};
+  const guardarCuota=async()=>{
+    if(!edQ.fechaVenc||!(+edQ.monto>=0)){alert("Pon la fecha de vencimiento y el monto.");return;}
+    await save("creditosCuotas",edQ.q.id,{...edQ.q,fechaVenc:edQ.fechaVenc,monto:+edQ.monto});setEdQ(null);
+  };
+  const totalPagar=(f)=>(Math.floor(+f.nCuotas||0))*(+f.montoCuota||0);
+  return(
+    <div>
+      <div className="cards">
+        <div className="card"><div className="card-label">Deuda pendiente (cuotas)</div><div className="card-value red">{fm(deuda)}</div><div className="card-sub">{pend.length} cuota(s) por pagar</div></div>
+        <div className="card"><div className="card-label">A pagar este mes</div><div className="card-value amber">{fm(delMes)}</div></div>
+        <div className="card"><div className="card-label">Próxima cuota</div><div className="card-value">{prox?fm(prox.monto):"—"}</div><div className="card-sub">{prox?fechaDMY(prox.fechaVenc)+" · "+((data.creditos||[]).find(c=>c.id===prox.creditoId)?.nombre||""):"sin cuotas pendientes"}</div></div>
+        <div className="card"><div className="card-label">Alertas</div><div className={"card-value "+(alertas.some(a=>a.dias<0)?"red":alertas.length?"amber":"green")}>{alertas.length}</div><div className="card-sub">vencidas o por vencer en 7 días</div></div>
+      </div>
+      {alertas.length>0&&<div className="section" style={{borderLeft:"4px solid "+(alertas.some(a=>a.dias<0)?"var(--red)":"#f97316")}}>
+        <div style={{padding:"10px 14px"}}><strong>⚠️ Cuotas que requieren atención</strong>
+          {alertas.map(a=><div key={a.id} style={{fontSize:13,marginTop:6}}>{a.dias<0?"🔴":a.dias<=3?"🟠":"🟡"} <strong>{a.credito?.nombre||"Crédito"}</strong> · cuota {a.nro} · {fm(a.monto)} · {a.dias<0?"venció hace "+(-a.dias)+" día(s) ("+fechaDMY(a.fechaVenc)+")":a.dias===0?"vence HOY":"vence el "+fechaDMY(a.fechaVenc)+" (en "+a.dias+" días)"}</div>)}
+        </div></div>}
+      <div className="section">
+        <div className="section-header"><h3>Créditos bancarios — GAMAR Vending</h3><button className="btn btn-primary btn-sm" onClick={()=>setForm({...FORM0})}><Icon name="plus" size={13}/> Nuevo crédito</button></div>
+        {creditos.length===0&&<div style={{padding:24,textAlign:"center",color:"var(--muted)",fontSize:13}}>Aún no registraste créditos. Usa «Nuevo crédito» (puedes registrar todos los que tengas).</div>}
+        {creditos.map(c=>{
+          const qs=de(c.id);const pag=qs.filter(q=>q.pagada).length;const sal=qs.filter(q=>!q.pagada).reduce((a,q)=>a+(+q.monto||0),0);
+          const pr=qs.find(q=>!q.pagada);const ab=abierto===c.id;
+          const tot=qs.reduce((a,q)=>a+(+q.monto||0),0);
+          return(<div key={c.id} style={{border:"1px solid var(--border)",borderRadius:12,margin:"0 14px 12px",overflow:"hidden",opacity:c.estado==="cancelado"?.6:1}}>
+            <div style={{padding:"12px 14px",display:"flex",gap:12,flexWrap:"wrap",alignItems:"center",justifyContent:"space-between",cursor:"pointer"}} onClick={()=>setAbierto(ab?null:c.id)}>
+              <div style={{minWidth:200}}>
+                <div style={{fontWeight:800,fontSize:15}}>🏦 {c.nombre}{c.estado==="cancelado"&&<span className="badge" style={{marginLeft:8}}>Cancelado</span>}</div>
+                <div style={{fontSize:12,color:"var(--muted)",marginTop:2}}>{c.banco||"Banco sin indicar"} · prestado {fm(c.montoPrestado)}{c.tasa!=null&&c.tasa!==""?" · TEA "+c.tasa+"%":""}{c.fechaDesembolso?" · desde "+fechaDMY(c.fechaDesembolso):""}</div>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginTop:8}}><div style={{width:160,height:7,background:"rgba(0,0,0,.08)",borderRadius:4,overflow:"hidden"}}><div style={{width:(qs.length?pag/qs.length*100:0)+"%",height:"100%",background:"var(--green)"}}/></div><span style={{fontSize:11,color:"var(--muted)"}}>{pag} de {qs.length} cuotas pagadas</span></div>
+              </div>
+              <div style={{textAlign:"right"}}>
+                <div style={{fontSize:11,color:"var(--muted)"}}>Saldo por pagar</div><div style={{fontWeight:800,fontSize:16,color:"var(--red)"}}>{fm(sal)}</div>
+                {pr&&<div style={{marginTop:4}}><span className={"badge "+estadoQ(pr).c}>Cuota {pr.nro}: {fechaDMY(pr.fechaVenc)} · {fm(pr.monto)} · {estadoQ(pr).t}</span></div>}
+              </div>
+            </div>
+            {ab&&<div style={{borderTop:"1px solid var(--border)",padding:"10px 14px",background:"rgba(0,0,0,.015)"}}>
+              <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:10,alignItems:"center"}}>
+                <button className="btn btn-secondary btn-sm" onClick={()=>setForm({editId:c.id,nombre:c.nombre||"",banco:c.banco||"",montoPrestado:String(c.montoPrestado??""),fechaDesembolso:c.fechaDesembolso||"",tasa:c.tasa!=null?String(c.tasa):"",nCuotas:String(c.nCuotas||qs.length),montoCuota:String(c.montoCuota||""),primeraCuota:c.primeraCuota||"",nota:c.nota||""})}><Icon name="edit" size={12}/> Editar datos</button>
+                <button className="btn btn-secondary btn-sm" onClick={async()=>{await save("creditos",c.id,{...c,estado:c.estado==="cancelado"?"activo":"cancelado"});}}>{c.estado==="cancelado"?"Reactivar":"Marcar como cancelado"}</button>
+                <button className="btn btn-danger btn-sm" onClick={()=>eliminar(c)}><Icon name="trash" size={12}/> Eliminar</button>
+                <span style={{fontSize:11,color:"var(--muted)"}}>Total de cuotas {fm(tot)}{+c.montoPrestado>0?" · intereses y costos aprox. "+fm(tot-c.montoPrestado):""}</span>
+              </div>
+              {c.nota&&<div style={{fontSize:12,color:"var(--muted)",marginBottom:8}}>📝 {c.nota}</div>}
+              <div className="table-wrap"><table>
+                <thead><tr><th>N°</th><th>Vence</th><th>Monto</th><th>Estado</th><th>Pagada</th><th></th></tr></thead>
+                <tbody>{qs.map(q=>{const e=estadoQ(q);return(<tr key={q.id}>
+                  <td>{q.nro}</td><td>{fechaDMY(q.fechaVenc)}</td><td><strong>{fm(q.monto)}</strong></td>
+                  <td><span className={"badge "+e.c}>{e.t}</span></td>
+                  <td style={{fontSize:12,color:"var(--muted)"}}>{q.pagada?fechaDMY(q.fechaPago)+" · "+fm(q.montoPagado)+(q.nota?" · "+q.nota:""):"—"}</td>
+                  <td style={{whiteSpace:"nowrap"}}>{q.pagada
+                    ?<button className="btn btn-secondary btn-sm" onClick={()=>deshacer(q)}>Deshacer</button>
+                    :<><button className="btn btn-primary btn-sm" onClick={()=>setPago({q,fecha:hoy,monto:String(q.monto||""),nota:""})}>✓ Pagar</button> <button className="btn btn-secondary btn-sm" onClick={()=>setEdQ({q,fechaVenc:q.fechaVenc,monto:String(q.monto||"")})}><Icon name="edit" size={12}/></button></>}</td></tr>);})}</tbody>
+              </table></div>
+            </div>}
+          </div>);
+        })}
+      </div>
+      {form&&<div className="modal-overlay"><div className="modal">
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}><h3 style={{margin:0}}>{form.editId?"Editar crédito":"Nuevo crédito bancario"}</h3><CloseBtn onClick={()=>setForm(null)}/></div>
+        <div className="form-row">
+          <div className="form-group"><label>Nombre del crédito</label><input value={form.nombre} onChange={e=>setForm({...form,nombre:e.target.value})} placeholder="Ej: Capital de trabajo 1"/></div>
+          <div className="form-group"><label>Banco</label><input value={form.banco} onChange={e=>setForm({...form,banco:e.target.value})} placeholder="Ej: BCP, Interbank…"/></div>
+        </div>
+        <div className="form-row">
+          <div className="form-group"><label>Monto prestado (S/)</label><input type="number" step="0.01" value={form.montoPrestado} onChange={e=>setForm({...form,montoPrestado:e.target.value})}/></div>
+          <div className="form-group"><label>Fecha de desembolso</label><input type="date" value={form.fechaDesembolso} onChange={e=>setForm({...form,fechaDesembolso:e.target.value})}/></div>
+        </div>
+        {!form.editId&&<><div className="form-row">
+          <div className="form-group"><label>N° de cuotas</label><input type="number" min="1" value={form.nCuotas} onChange={e=>setForm({...form,nCuotas:e.target.value})}/></div>
+          <div className="form-group"><label>Monto de cada cuota (S/)</label><input type="number" step="0.01" value={form.montoCuota} onChange={e=>setForm({...form,montoCuota:e.target.value})}/></div>
+        </div>
+        <div className="form-row">
+          <div className="form-group"><label>Vence la primera cuota</label><input type="date" value={form.primeraCuota} onChange={e=>setForm({...form,primeraCuota:e.target.value})}/></div>
+          <div className="form-group"><label>TEA % (opcional)</label><input type="number" step="0.01" value={form.tasa} onChange={e=>setForm({...form,tasa:e.target.value})}/></div>
+        </div>
+        {totalPagar(form)>0&&<div className="info-box" style={{fontSize:12}}>Se crearán <strong>{Math.floor(+form.nCuotas||0)}</strong> cuotas mensuales (el mismo día de cada mes) por un total de <strong>{fm(totalPagar(form))}</strong>{+form.montoPrestado>0?" · intereses y costos aprox. "+fm(totalPagar(form)-form.montoPrestado):""}. Después puedes cambiar la fecha o el monto de cada una.</div>}</>}
+        {form.editId&&<div className="form-group"><label>TEA % (opcional)</label><input type="number" step="0.01" value={form.tasa} onChange={e=>setForm({...form,tasa:e.target.value})}/></div>}
+        <div className="form-group"><label>Nota (opcional)</label><input value={form.nota} onChange={e=>setForm({...form,nota:e.target.value})} placeholder="Ej: para compra de máquinas"/></div>
+        <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>setForm(null)}>Cancelar</button><button className="btn btn-primary" disabled={guardando} onClick={guardar}>{guardando?"Guardando…":"Guardar"}</button></div>
+      </div></div>}
+      {pago&&<div className="modal-overlay"><div className="modal">
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}><h3 style={{margin:0}}>Pagar cuota {pago.q.nro}</h3><CloseBtn onClick={()=>setPago(null)}/></div>
+        <div className="info-box" style={{fontSize:12}}>Vencía el {fechaDMY(pago.q.fechaVenc)} · cuota de {fm(pago.q.monto)}</div>
+        <div className="form-row">
+          <div className="form-group"><label>Fecha de pago</label><input type="date" value={pago.fecha} onChange={e=>setPago({...pago,fecha:e.target.value})}/></div>
+          <div className="form-group"><label>Monto pagado (S/)</label><input type="number" step="0.01" value={pago.monto} onChange={e=>setPago({...pago,monto:e.target.value})}/></div>
+        </div>
+        <div className="form-group"><label>Comentario (opcional)</label><input value={pago.nota} onChange={e=>setPago({...pago,nota:e.target.value})} placeholder="Ej: pagado por transferencia"/></div>
+        <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>setPago(null)}>Cancelar</button><button className="btn btn-primary" onClick={confirmarPago}>Confirmar pago</button></div>
+      </div></div>}
+      {edQ&&<div className="modal-overlay"><div className="modal">
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}><h3 style={{margin:0}}>Cuota {edQ.q.nro}</h3><CloseBtn onClick={()=>setEdQ(null)}/></div>
+        <div className="form-row">
+          <div className="form-group"><label>Vence</label><input type="date" value={edQ.fechaVenc} onChange={e=>setEdQ({...edQ,fechaVenc:e.target.value})}/></div>
+          <div className="form-group"><label>Monto (S/)</label><input type="number" step="0.01" value={edQ.monto} onChange={e=>setEdQ({...edQ,monto:e.target.value})}/></div>
+        </div>
+        <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>setEdQ(null)}>Cancelar</button><button className="btn btn-primary" onClick={guardarCuota}>Guardar</button></div>
+      </div></div>}
     </div>
   );
 }
@@ -10522,6 +10692,7 @@ const ADMIN_NAV=[
   {id:"alertas",label:"Alertas de control",icon:"bolt"},
   {id:"flujoCaja",label:"Flujo de caja",icon:"money"},
   {id:"estadoResultados",label:"Estado de resultados",icon:"chart"},
+  {id:"creditos",label:"Créditos bancarios",icon:"money"},
   {id:"zonas",label:"Zonas",icon:"machine"},
   {id:"recomendaciones",label:"Recomendaciones",icon:"bolt"},
   {id:"horario",label:"Horario semanal",icon:"calendar"},
@@ -10591,7 +10762,7 @@ const ALMACENERO_NAV=[
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
 ];
 const TITLES={
-  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",zonas:"Zonas de operación",alertas:"Alertas de control",horario:"Horario semanal",mihorario:"Mi horario",
+  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",zonas:"Zonas de operación",creditos:"Créditos bancarios",alertas:"Alertas de control",horario:"Horario semanal",mihorario:"Mi horario",
   gastos:"Salidas de efectivo",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
@@ -10617,7 +10788,7 @@ const GRUPOS=[
 ];
 const MENU_AGRUPADO=[
   {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","horario"]},
-  {section:"Finanzas y control",items:["flujoCaja","estadoResultados","recomendaciones","cierreDia"]},
+  {section:"Finanzas y control",items:["flujoCaja","estadoResultados","creditos","recomendaciones","cierreDia"]},
   {section:"Operaciones",items:["g_maquinas","g_mantenimiento"]},
   {section:"Almacén",items:["g_productos","g_movimientos","repuestos"]},
   {section:"Ventas y cobros",items:["g_ventas","g_fotos","g_cobranzas","g_pos","devolucionesClientes","gastos"]},
@@ -10645,7 +10816,8 @@ function construirMenuAgrupado(navBase,idsOk){
   return out;
 }
 
-const idsPermitidos=(rol,rolId,roles)=>{
+const idsPermitidos=(rol,rolId,roles)=>idsPermitidos0(rol,rolId,roles).filter(id=>id!=="creditos"||(rol==="admin"&&!rolId)); // Créditos bancarios: solo el administrador general
+const idsPermitidos0=(rol,rolId,roles)=>{
   const base=rol==="admin"?ADMIN_NAV:rol==="almacenero"?ALMACENERO_NAV:ABASTECEDOR_NAV;
   const ids=base.filter(i=>i.id).map(i=>i.id);
   if(!rolId){
@@ -10736,6 +10908,7 @@ export default function App(){
   useEffect(()=>{if(dataCruda&&Array.isArray(dataCruda.zonas)&&zonasPermitidas.length&&!zonasPermitidas.includes(zona))setZona(zonasPermitidas[0]);},[dataCruda,zona,zonasPermKey]);
   const [vistaLotes,setVistaLotes]=useState(null);
   const [bannerVencOculto,setBannerVencOculto]=useState(false);
+  const [bannerCredOculto,setBannerCredOculto]=useState(false);
   const [bannerVentasOculto,setBannerVentasOculto]=useState(false);
   const [bannerAbastOculto,setBannerAbastOculto]=useState(false);
   useEffect(()=>{if(tab!=="lotes")setVistaLotes(null);},[tab]);
@@ -10863,6 +11036,7 @@ export default function App(){
     case "listaPreciosCampo": return <ListaPreciosCampo data={data} maqsFiltro={maqsAsignadasHoy}/>;
     case "recomendaciones": return <Recomendaciones data={data} save={saveWrapped} sesionUsuario={sesionUsuario}/>;
     case "alertas": return <AlertasControl data={data}/>;
+    case "creditos":     return esAdmin?<CreditosBancarios data={dataCruda} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>:null;
     case "zonas":        return <Zonas data={dataCruda} dataZ={data} save={saveWrapped} setZona={setZona}/>;
     case "estadoResultados": return <EstadoResultados data={data}/>;
     case "flujoCaja": return <FlujoCaja data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
@@ -10926,6 +11100,15 @@ export default function App(){
               <button key={id} className={`tab-pill${tab===id?" active":""}`} onClick={()=>setTab(id)}>{lbl}{id==="fotosPorLeer"&&nFotosPend>0&&<span className="tab-badge">{nFotosPend}</span>}</button>
             ))}
           </div>}
+          {esAdmin&&!bannerCredOculto&&tab!=="creditos"&&(()=>{
+            const ca=cuotasEnAlerta(dataCruda,7);if(!ca.length)return null;
+            const venc=ca.filter(a=>a.dias<0).length;
+            return(<div style={{background:venc?"rgba(239,68,68,.1)":"rgba(245,158,11,.1)",border:`1px solid ${venc?"rgba(239,68,68,.35)":"rgba(245,158,11,.4)"}`,borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:13,display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+              <span style={{flex:1,minWidth:200}}>💳 <strong>{ca.length}</strong> cuota(s) de créditos por pagar{venc>0&&<> — <strong style={{color:"var(--red)"}}>{venc} vencida(s)</strong></>}. Próxima: {fechaDMY(ca[0].fechaVenc)} · S/ {(+ca[0].monto||0).toFixed(2)}.</span>
+              <button className="btn btn-primary btn-sm" onClick={()=>setTab("creditos")}>Ver créditos</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>setBannerCredOculto(true)}>Ocultar</button>
+            </div>);
+          })()}
           {(esAdmin||esAlmacenero)&&idsOk.includes("lotes")&&!bannerVencOculto&&(()=>{
             const al=alertasVencimiento(data,diasAvisoVenc());
             if(!al.length)return null;
