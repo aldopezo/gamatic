@@ -10631,6 +10631,8 @@ function LectorFotosFondo({data,recargar}){
   },[clave]);
   return null;
 }
+// Pantallas donde se registra o sube información: con "Todas las zonas" piden elegir primero una zona
+const TABS_POR_ZONA=new Set(["stockMaquina","abastecimiento","prekit","tickets","productos","lotes","proveedores","adminListasPrecios","traslados","devoluciones","ventas","ventasAtento","planograma","fotosPorLeer","historialPlanogramas","cobranzas","sencillo","depositoPos","cafeteras","ventasCafeteras","repuestos","devolucionesClientes","gastos"]);
 function SelectorZona({zonas,maquinas,valor,onChange,permitidas}){
   const [abierto,setAbierto]=useState(false);
   const ref=useRef(null);
@@ -10788,6 +10790,15 @@ export default function App(){
     // Wrap save to auto-pause/resume polling
     const saveWrapped=async(col,id,val)=>{pausePolling();try{if(zona!=="todas"&&ZONA_COLS.includes(col)&&val&&typeof val==="object"&&!val.zona)val={...val,zona};await save(col,id,val);}finally{setTimeout(resumePolling,2000);}};
     const delWrapped=async(col,id)=>{pausePolling();try{await del(col,id);}finally{setTimeout(resumePolling,2000);}};
+    if(zona==="todas"&&(dataCruda?.zonas||[]).length>1&&TABS_POR_ZONA.has(tab)){
+      const zs=(dataCruda.zonas||[]).filter(z=>!zonasPermitidas.length||zonasPermitidas.includes(z.nombre));
+      return(<div className="section" style={{maxWidth:560,margin:"40px auto",textAlign:"center",padding:"32px 24px"}}>
+        <div style={{fontSize:40,marginBottom:10}}>📍</div>
+        <h3 style={{margin:"0 0 8px"}}>Elige una zona para trabajar aquí</h3>
+        <div style={{fontSize:13,color:"var(--muted)",lineHeight:1.6,marginBottom:18}}>Con <strong>Todas las zonas</strong> solo se pueden ver los resúmenes. Para subir reportes, registrar ventas, productos, cobranzas o gastos, entra primero a la zona donde corresponde.</div>
+        <div style={{display:"flex",gap:10,justifyContent:"center",flexWrap:"wrap"}}>{zs.map(z=><button key={z.id} className="btn btn-primary" onClick={()=>setZona(z.nombre)}>{z.modelo==="tienda"?"⛏️":"📍"} Entrar a {z.nombre}</button>)}</div>
+      </div>);
+    }
     switch(tab){
     case "dashboard":    return <Dashboard data={data} recargar={()=>loadAll(true)}/>;
     case "cierreDia":    return <CierreDia data={data}/>;
