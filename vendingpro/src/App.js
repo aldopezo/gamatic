@@ -1355,7 +1355,7 @@ function LotesProveedores({data,sesionUsuario=null,recargar=null,esAdmin=false,v
 }
 
 // ─── DEPÓSITO POS: cuánto debe depositar el proveedor del POS (tarjeta y QR, menos comisión) ─────
-function DepositoPOS({data,save,del,sesionUsuario=null}){
+function DepositoPOS({data,save,del,sesionUsuario=null,dataAll=null}){
   const hoy=ahoraLocal().fecha;
   const [dlg,setDlg]=useState(null); // {fecha,esperado,monto,fechaRec,comentario}
   const [soloPend,setSoloPend]=useState(false);
@@ -1375,13 +1375,14 @@ function DepositoPOS({data,save,del,sesionUsuario=null}){
     (async()=>{try{
       let todo=[];
       for(let d=0;;d+=1000){
-        const {data:rows,error:er}=await supabase.from("niubiz_operaciones").select("fecha,depositado,importe").eq("es_cargo",false).gte("fecha",desde).lte("fecha",hasta).order("id",{ascending:true}).range(d,d+999);
+        const {data:rows,error:er}=await supabase.from("niubiz_operaciones").select("fecha,depositado,importe,comercio").eq("es_cargo",false).gte("fecha",desde).lte("fecha",hasta).order("id",{ascending:true}).range(d,d+999);
         if(er)throw er;todo=todo.concat(rows||[]);if(!rows||rows.length<1000)break;
       }
-      const m={};todo.forEach(r=>{const x=(m[r.fecha]=m[r.fecha]||{dep:0,imp:0,n:0});x.dep+=+r.depositado||0;x.imp+=+r.importe||0;x.n++;});
+      const zc=zonaDeComercio(dataAll||data);const zA=data.zonaActual?data.zonaActual.nombre:null;
+      const m={};todo.forEach(r=>{if(zA&&zc(r.comercio)!==zA)return;const x=(m[r.fecha]=m[r.fecha]||{dep:0,imp:0,n:0});x.dep+=+r.depositado||0;x.imp+=+r.importe||0;x.n++;});
       if(vivo)setNb(m);
     }catch(_){if(vivo)setNb({});}})();
-    return()=>{vivo=false;};},[desde,hasta,(data.niubizReportes||[]).length]);
+    return()=>{vivo=false;};},[desde,hasta,(data.niubizReportes||[]).length,(data.zonaActual?data.zonaActual.nombre:""),((dataAll||data).ventasAtento||[]).length]);
   const tarPrincDep=leerTarifaPOS();
   const sel=trans.filter(t=>esPagoElectronico(t.pago)&&maqsPOS.some(m=>m.id===t.maquinaId)&&(maqF==="todas"||t.maquinaId===maqF));
   const esQR=(t)=>/qr|yape|plin/i.test(t.pago+" "+t.tecnologia);
@@ -2800,6 +2801,12 @@ function filtrarZona(d,zona){
     presupuestos:(d.presupuestos||[]).filter(dz),repuestos:(d.repuestos||[]).filter(dz),
     listasPrecios:(d.listasPrecios||[]).filter(dz)};
 }
+// Zona de cada operación de Niubiz: el código de comercio del reporte → máquina (por los reportes de Atento) → zona de esa máquina
+function zonaDeComercio(d){
+  const mapa={};(d.ventasAtento||[]).forEach(v=>{const c=String(v.comercio||"").trim();if(c&&v.maquinaId&&!mapa[c])mapa[c]=v.maquinaId;});
+  const maqs=new Map((d.maquinas||[]).map(m=>[m.id,m]));
+  return(com)=>{const m=maqs.get(mapa[String(com||"").trim()]);return m?zonaDe(m):null;};
+}
 // Precios de una zona con minimarket: costo del minimarket → lo que le pagas, precio de su tienda y precio sugerido en la máquina
 function precioZonaTienda(costoTienda,z){
   const c=+costoTienda;if(!(c>0)||!z)return null;
@@ -2855,8 +2862,8 @@ function Zonas({data,dataZ,save,setZona}){
   );
 }
 const fechaDMY=(iso)=>{const p=String(iso||"").split("-");return p.length===3?p[2]+"/"+p[1]+"/"+p[0]:String(iso||"");};
-function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
-  const [rep,setRep]=useState(null);
+function ConciliacionNiubiz({data,save,del,sesionUsuario=null,dataAll=null}){
+  const [repRaw,setRep]=useState(null);
   const [repId,setRepId]=useState(null);
   const [nombreArch,setNombreArch]=useState("");
   const [error,setError]=useState("");
@@ -2931,6 +2938,8 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
       await save("niubizReportes",id,{id,archivo:f.name,desde:r.periodo.desde||r.fechasAbono[0]||null,hasta:r.periodo.hasta||r.fechasAbono[r.fechasAbono.length-1]||null,fechasAbono:r.fechasAbono,nOps:r.ops.length,nCargos:r.cargos.length,totalImporte:+r.ops.reduce((t,o)=>t+o.importe,0).toFixed(2),totalComision:+r.ops.reduce((t,o)=>t+o.comision,0).toFixed(2),totalIgv:+r.ops.reduce((t,o)=>t+o.igv,0).toFixed(2),subidoPor:sesionUsuario?.nombre||"",fechaSubida:ahora.fecha,horaSubida:ahora.hora.slice(0,5)});
       for(let k=0;k<filas.length;k+=200){const {error:er}=await supabase.from("niubiz_operaciones").insert(filas.slice(k,k+200));if(er)throw er;}
       setRep(r);setRepId(id);setNombreArch(f.name);setFiltro("dif");setMaqF("todas");
+      {const zc=zonaDeComercio(dAll);const cnt={};r.ops.forEach(o=>{const z=zc(o.comercio)||"sin máquina";cnt[z]=(cnt[z]||0)+1;});
+       notificar("Reporte registrado y separado por zona: "+Object.entries(cnt).map(([z,n])=>z+" "+n).join(" · "));}
       notificar("Reporte registrado: abonos del "+fechaDMY(r.fechasAbono[0])+(r.fechasAbono.length>1?" al "+fechaDMY(r.fechasAbono[r.fechasAbono.length-1]):""));
     }catch(err){
       setError(err.message||"No se pudo leer el archivo");
@@ -2939,6 +2948,20 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
     }
     setLeyendo(false);
   };
+  // El reporte de Niubiz es general: cada operación se asigna a su zona por el código de comercio
+  const dAll=dataAll||data;
+  const zonaDeCom=useMemo(()=>zonaDeComercio(dAll),[dAll.ventasAtento,dAll.maquinas]);
+  const zonaAct=data.zonaActual?data.zonaActual.nombre:null;
+  const rep=useMemo(()=>{
+    if(!repRaw)return null;if(!zonaAct)return repRaw;
+    const ok=(o)=>zonaDeCom(o.comercio)===zonaAct;
+    return{...repRaw,ops:repRaw.ops.filter(ok),cargos:repRaw.cargos.filter(ok)};
+  },[repRaw,zonaAct,zonaDeCom]);
+  const resZona=useMemo(()=>{
+    if(!repRaw)return null;const o={};
+    repRaw.ops.forEach(x=>{const z=zonaDeCom(x.comercio)||"Sin máquina";const a=(o[z]=o[z]||{n:0,imp:0,com:0});a.n++;a.imp+=x.importe;a.com+=x.comision+x.igv;});
+    return o;
+  },[repRaw,zonaDeCom]);
   const fechas=rep?rep.ops.map(o=>o.fecha).filter(Boolean).sort():[];
   const fMin=fechas[0],fMax=fechas[fechas.length-1];
   useEffect(()=>{
@@ -3012,13 +3035,19 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null}){
       <div className="section">
         <div className="section-header"><h3>Subir reportes Niubiz</h3></div>
         <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:12}}>
-          Sube el reporte <strong>«Mis depósitos» (detalle)</strong> de Niubiz en Excel o CSV. Se <strong>registra</strong> en el sistema (también si es de fechas pasadas) y no deja subir dos veces la misma fecha de abono. El sistema lo cruza con las ventas con tarjeta/QR de Atento por máquina, fecha, hora (±10 min) y monto, y verifica cada cobro contra tu contrato con Niubiz (afiliación 651069989): comisión, IGV y monto depositado.
+          Sube el reporte <strong>«Mis depósitos» (detalle)</strong> de Niubiz en Excel o CSV. Es un reporte <strong>general</strong>: puedes subirlo desde cualquier zona y el sistema asigna cada operación a su zona según el <strong>código de comercio</strong> de la máquina. Se <strong>registra</strong> en el sistema (también si es de fechas pasadas) y no deja subir dos veces la misma fecha de abono. El sistema lo cruza con las ventas con tarjeta/QR de Atento por máquina, fecha, hora (±10 min) y monto, y verifica cada cobro contra tu contrato con Niubiz (afiliación 651069989): comisión, IGV y monto depositado.
         </div>
         <label className="btn btn-primary" style={{display:"inline-block",cursor:"pointer"}}>
           {leyendo?"Leyendo…":"📤 Subir reporte de Niubiz"}
           <input type="file" accept=".xlsx,.xls,.csv" onChange={subir} disabled={leyendo} style={{display:"none"}}/>
         </label>
         {nombreArch&&<span style={{marginLeft:10,fontSize:12,color:"var(--muted)"}}>Mostrando: {nombreArch}</span>}
+        {resZona&&(dAll.zonas||[]).length>1&&<div style={{marginTop:12,border:"1px solid rgba(245,158,11,.25)",borderRadius:10,overflow:"hidden",maxWidth:560}}>
+          <div style={{padding:"8px 12px",background:"#fffbeb",fontSize:11,fontWeight:700,color:"#b45309",textTransform:"uppercase"}}>Este reporte por zona</div>
+          <table style={{width:"100%",fontSize:12}}><thead><tr><th style={{textAlign:"left",padding:"6px 12px"}}>Zona</th><th>Operaciones</th><th>Importe</th><th>Comisión + IGV</th></tr></thead>
+            <tbody>{Object.entries(resZona).sort((a,b)=>a[0].localeCompare(b[0])).map(([z,a])=>(<tr key={z} style={z===zonaAct?{background:"rgba(245,158,11,.1)",fontWeight:700}:undefined}><td style={{padding:"6px 12px"}}>{z===zonaAct?"▶ ":""}{z}</td><td style={{textAlign:"center"}}>{a.n}</td><td style={{textAlign:"center"}}>S/ {a.imp.toFixed(2)}</td><td style={{textAlign:"center"}}>S/ {a.com.toFixed(2)}</td></tr>))}</tbody></table>
+          <div style={{padding:"6px 12px",fontSize:11,color:"var(--muted)"}}>{zonaAct?"Abajo se muestra solo la zona "+zonaAct+".":"Abajo se muestran todas las zonas."}{resZona["Sin máquina"]?" «Sin máquina»: comercios que aún no están ligados a una máquina (se ligan al subir ventas de Atento).":""}</div>
+        </div>}
         {error&&<div style={{marginTop:10,padding:"9px 12px",background:"rgba(239,68,68,.1)",border:"1px solid rgba(239,68,68,.3)",borderRadius:8,fontSize:12,color:"var(--red)"}}>{/^⛔/.test(error)?"":"⚠️ "}{error}</div>}
         <div style={{marginTop:12,fontSize:12,color:"var(--muted)"}}>
           Contrato aplicado: <strong>{tarifa0.nombre}</strong> — {tarifa0.tasa}% + S/ {tarifa0.fijo.toFixed(2)} por operación (sin IGV), alquiler S/ {tarifa0.mensual.toFixed(2)} al mes, IGV {tarifa0.igv}%. Para cambiarlo ve a <strong>Cobranzas → Contratos POS</strong>.
@@ -10811,9 +10840,9 @@ export default function App(){
     case "planograma": return <Planograma data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} maqsFiltro={maqsAsignadasHoy} maqInicial={maqFotoPre} onMaqInicialUsada={()=>setMaqFotoPre(null)} recargar={()=>loadAll(true)}/>;
     case "historialPlanogramas": return <HistorialPlanogramas data={data}/>;
     case "lotes": return <LotesProveedores data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)} vistaInicial={vistaLotes}/>;
-    case "depositoPos": return <DepositoPOS data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
+    case "depositoPos": return <DepositoPOS data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} dataAll={dataCruda}/>;
     case "costoPosProductos": return <CostoPosProductos data={data}/>;
-    case "conciliacionNiubiz": return <ConciliacionNiubiz data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
+    case "conciliacionNiubiz": return <ConciliacionNiubiz data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} dataAll={dataCruda}/>;
     case "contratosPos": return <ContratosPOS data={data} save={saveWrapped} del={delWrapped}/>;
     case "repuestos": return <Repuestos data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)}/>;
     case "fotosPorLeer": return <FotosPorLeer data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} recargar={()=>loadAll(true)}/>;
