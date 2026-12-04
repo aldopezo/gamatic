@@ -10466,7 +10466,8 @@ const GRUPOS=[
   {id:"g_equipo",label:"Equipo",icon:"users",hijos:[["gestionUsuarios","Personal y usuarios"],["gestionRoles","Roles y permisos"]]},
 ];
 const MENU_AGRUPADO=[
-  {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","flujoCaja","estadoResultados","horario","recomendaciones","cierreDia"]},
+  {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","horario"]},
+  {section:"Finanzas y control",items:["flujoCaja","estadoResultados","recomendaciones","cierreDia"]},
   {section:"Operaciones",items:["g_maquinas","g_mantenimiento"]},
   {section:"Almacén",items:["g_productos","g_movimientos","repuestos"]},
   {section:"Ventas y cobros",items:["g_ventas","g_fotos","g_cobranzas","g_pos","devolucionesClientes","gastos"]},
