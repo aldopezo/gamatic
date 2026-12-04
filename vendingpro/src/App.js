@@ -10661,7 +10661,7 @@ function LectorFotosFondo({data,recargar}){
   return null;
 }
 // Pantallas donde se registra o sube información: con "Todas las zonas" piden elegir primero una zona
-const TABS_POR_ZONA=new Set(["stockMaquina","abastecimiento","prekit","tickets","productos","lotes","proveedores","adminListasPrecios","traslados","devoluciones","ventas","ventasAtento","planograma","fotosPorLeer","historialPlanogramas","cobranzas","sencillo","depositoPos","cafeteras","ventasCafeteras","repuestos","devolucionesClientes","gastos"]);
+const TABS_POR_ZONA=new Set(["stockMaquina","abastecimiento","prekit","tickets","productos","lotes","proveedores","adminListasPrecios","traslados","devoluciones","ventas","ventasAtento","planograma","fotosPorLeer","historialPlanogramas","cobranzas","sencillo","cafeteras","ventasCafeteras","repuestos","devolucionesClientes","gastos"]);
 function SelectorZona({zonas,maquinas,valor,onChange,permitidas}){
   const [abierto,setAbierto]=useState(false);
   const ref=useRef(null);
@@ -10817,7 +10817,9 @@ export default function App(){
   const dateStr=new Date().toLocaleDateString("es-PE",{weekday:"short",day:"numeric",month:"short"});
   const RC=()=>{
     // Wrap save to auto-pause/resume polling
-    const saveWrapped=async(col,id,val)=>{pausePolling();try{if(zona!=="todas"&&ZONA_COLS.includes(col)&&val&&typeof val==="object"&&!val.zona)val={...val,zona};await save(col,id,val);}finally{setTimeout(resumePolling,2000);}};
+    const saveWrapped=async(col,id,val)=>{pausePolling();try{if(zona!=="todas"&&ZONA_COLS.includes(col)&&val&&typeof val==="object"&&!val.zona)val={...val,zona};
+      else if(zona==="todas"&&col==="depositosPos"&&val&&typeof val==="object"&&!val.zona)val={...val,zona:"General"};
+      await save(col,id,val);}finally{setTimeout(resumePolling,2000);}};
     const delWrapped=async(col,id)=>{pausePolling();try{await del(col,id);}finally{setTimeout(resumePolling,2000);}};
     if(zona==="todas"&&(dataCruda?.zonas||[]).length>1&&TABS_POR_ZONA.has(tab)){
       const zs=(dataCruda.zonas||[]).filter(z=>!zonasPermitidas.length||zonasPermitidas.includes(z.nombre));
