@@ -6583,7 +6583,7 @@ function GestionUsuarios({data,save,del}){
   const doSave=async()=>{
     if(!form.nombre||!form.dni)return;
     setModal(false);setForm(EF);setEditando(null);
-    const extra={zonas:(form.zonas||[]).join(","),sueldo:+form.sueldo||0,telefono:form.telefono||"",turno:form.turno||"",fechaIngreso:form.fechaIngreso||null,notas:form.notas||"",tieneAcceso:!!form.tieneAcceso};
+    const extra={zonas:form.rol==="abastecedor"?(form.zonas||[]).join(","):"",sueldo:+form.sueldo||0,telefono:form.telefono||"",turno:form.turno||"",fechaIngreso:form.fechaIngreso||null,notas:form.notas||"",tieneAcceso:!!form.tieneAcceso};
     if(editando){
       const upd={...editando,nombre:form.nombre,dni:form.dni,rol:form.rol,rolId:form.tieneAcceso?(form.rolId||null):null,...extra};
       if(form.tieneAcceso&&form.password)upd.password=form.password;
@@ -6639,7 +6639,7 @@ function GestionUsuarios({data,save,del}){
                     <div style={{display:"flex",alignItems:"center",gap:8,marginTop:3,flexWrap:"wrap"}}>
                       <span style={{fontSize:11,color:"var(--muted)"}}>DNI: <strong>{u.dni}</strong></span>
                       <span className="badge blue">{u.rol}</span>
-                      <span className="badge" title="Zonas con acceso">📍 {String(u.zonas||"").trim()?String(u.zonas).split(",").join(" · "):"Todas las zonas"}</span>
+                      {u.rol==="abastecedor"&&<span className="badge" title="Zonas con acceso">📍 {String(u.zonas||"").trim()?String(u.zonas).split(",").join(" · "):"Todas las zonas"}</span>}
                       <span style={{fontSize:11,color:"var(--muted)"}}>Sueldo: <strong>{u.sueldo>0?fmt(u.sueldo):"sin definir"}</strong></span>
                       {u.telefono&&<span style={{fontSize:11,color:"var(--muted)"}}>📞 {u.telefono}</span>}
                       {u.turno&&<span style={{fontSize:11,color:"var(--muted)"}}>{u.turno}</span>}
@@ -6694,7 +6694,7 @@ function GestionUsuarios({data,save,del}){
           <div className="form-group"><label>Fecha de ingreso</label><input type="date" value={form.fechaIngreso} onChange={e=>setForm({...form,fechaIngreso:e.target.value})}/></div>
           <div className="form-group"><label>Notas (opcional)</label><input value={form.notas} onChange={e=>setForm({...form,notas:e.target.value})}/></div>
         </div>
-        {(data.zonas||[]).length>0&&<div className="form-group"><label>Zonas con acceso</label>
+        {(data.zonas||[]).length>0&&form.rol==="abastecedor"&&<div className="form-group"><label>Zonas con acceso (abastecedor)</label>
           <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>{data.zonas.map(z=>{const on=(form.zonas||[]).includes(z.nombre);return(<label key={z.id} style={{display:"inline-flex",alignItems:"center",gap:6,padding:"7px 12px",border:"1px solid "+(on?"var(--accent)":"rgba(245,158,11,.3)"),background:on?"rgba(245,158,11,.12)":"#fff",borderRadius:8,cursor:"pointer",fontSize:13,textTransform:"none",letterSpacing:0,fontWeight:600,color:"var(--text)"}}><input type="checkbox" checked={on} onChange={()=>setForm({...form,zonas:on?form.zonas.filter(x=>x!==z.nombre):[...(form.zonas||[]),z.nombre]})} style={{width:15,height:15}}/>{z.nombre}</label>);})}</div>
           <div style={{fontSize:10,color:"var(--muted)",marginTop:4}}>Si no marcas ninguna, el usuario ve todas las zonas. Si marcas una o más, solo verá esas.</div></div>}
         <div className="form-group"><label>Sueldo mensual (S/)</label><input type="number" step="0.01" min="0" value={form.sueldo} onChange={e=>setForm({...form,sueldo:e.target.value})} placeholder="Ej: 1500.00"/></div>
@@ -10689,7 +10689,7 @@ export default function App(){
   const navegar=(id)=>{setTab(id);cerrar();};
   const [sesionUsuario,setSesionUsuario]=useState(()=>leerSesion()?.usuario||null);
   // Zonas a las que tiene acceso el usuario (vacío = todas). Se lee de su ficha actual para que un cambio del admin se aplique enseguida.
-  const zonasPermitidas=(()=>{const u=(dataCruda?.usuarios||[]).find(x=>sesionUsuario&&x.id===sesionUsuario.id)||sesionUsuario;return String(u?.zonas||"").split(",").map(x=>x.trim()).filter(Boolean);})();
+  const zonasPermitidas=(()=>{const u=(dataCruda?.usuarios||[]).find(x=>sesionUsuario&&x.id===sesionUsuario.id)||sesionUsuario;return String(u?.rol==="abastecedor"?(u?.zonas||""):"").split(",").map(x=>x.trim()).filter(Boolean);})();
   const zonasPermKey=zonasPermitidas.join("|");
   useEffect(()=>{if(dataCruda&&Array.isArray(dataCruda.zonas)&&zonasPermitidas.length&&!zonasPermitidas.includes(zona))setZona(zonasPermitidas[0]);},[dataCruda,zona,zonasPermKey]);
   const [vistaLotes,setVistaLotes]=useState(null);
