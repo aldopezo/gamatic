@@ -148,6 +148,14 @@ const css=`
   .form-group input:focus,.form-group select:focus{border-color:var(--accent)}
   .form-group select option{background:var(--surface2)}
   .form-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .inp-s{padding:7px 10px;background:#fff;border:1px solid rgba(245,158,11,.35);border-radius:8px;color:var(--text);font-size:13px;font-family:'DM Sans',sans-serif;outline:none;transition:border-color .15s,box-shadow .15s}
+  .inp-s:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(245,158,11,.15)}
+  select.inp-s{padding-right:26px;cursor:pointer}
+  .pres-inp{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid rgba(245,158,11,.35);border-radius:8px;padding:0 10px;width:140px}
+  .pres-inp:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(245,158,11,.15)}
+  .pres-inp span{font-size:12px;color:var(--muted);font-weight:600}
+  .pres-inp input{border:none;outline:none;background:transparent;width:100%;padding:8px 0;font-size:14px;font-weight:600;font-family:'DM Sans',sans-serif;color:var(--text);text-align:right}
+  .pres-inp input::placeholder{font-weight:400;color:var(--muted);font-size:12px}
   .modal-actions{display:flex;gap:9px;justify-content:flex-end;margin-top:16px}
   .prod-row{display:grid;grid-template-columns:1fr 80px 32px;gap:7px;align-items:center;margin-bottom:7px}
   .prod-row select,.prod-row input{padding:8px 9px;background:var(--surface2);border:1px solid var(--border);border-radius:7px;color:var(--text);font-size:12px;font-family:'DM Sans',sans-serif;outline:none;width:100%}
@@ -302,6 +310,7 @@ const CloseBtn=({onClick})=>(
 // Mapeo de colecciones Firebase → tablas Supabase
 const TABLE_MAP={
   productos:'productos',
+  zonas:'zonas',
   proveedores:'proveedores',
   maquinas:'maquinas',
   stock:'stock',
@@ -386,7 +395,7 @@ function useFirebase(){
       const tables=['productos','proveedores','maquinas','stock','traslados','ventas',
         'cobranzas','gastos','sugerencias','devoluciones','stock_maquina','sencillo',
         'tickets','productos_eco','personal','usuarios','listas_precios','cafeteras',
-        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor','depositos_pos','presupuestos'];
+        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor','depositos_pos','presupuestos','zonas'];
       // Supabase devuelve máx. 1000 filas por consulta: se pide por páginas para no perder ventas
       const traerTodo=async(t)=>{
         const cols=t==='ventas_atento'?COLS_ATENTO:'*';
@@ -415,14 +424,14 @@ function useFirebase(){
       const [productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,stockMaquina,sencillo,
         tickets,productosEco,personal,usuarios,listasPrecios,cafeteras,
-        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos]=results.map(r=>toCamel(r.data||[]));
+        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas]=results.map(r=>toCamel(r.data||[]));
 
       if(!mountedRef.current)return;
       const newData={
         productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,
         stockMaquina,sencillo,tickets,productosEco,personal,
-        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,
+        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,
         horario:horarioObj,
       };
       // Solo actualiza si los datos cambiaron — evita re-renders innecesarios que cierran modales
@@ -1688,14 +1697,14 @@ function GastosAdicionales({data,save,del,sesionUsuario=null}){
       </div>}
       <div className="section">
         <div className="section-header"><h3>Presupuesto del mes — {nombreMes(mes)}</h3></div>
-        <div style={{fontSize:12,color:"var(--muted)",marginBottom:8}}>Pon cuánto piensas gastar al mes en cada categoría (se repite todos los meses). Se pone naranja desde el 80% y rojo al pasarte.</div>
+        <div style={{fontSize:12,color:"var(--muted)",marginBottom:8}}>Pon cuánto piensas gastar al mes en cada categoría (se repite todos los meses). Se pone naranja desde el 80% y rojo al pasarte. Escribe el monto y sal del campo: se guarda solo.</div>
         <div className="table-wrap"><table>
           <thead><tr><th>Categoría</th><th>Presupuesto (S/ al mes)</th><th>Gastado</th><th>Avance</th></tr></thead>
           <tbody>{CAT_SALIDAS.map((c,ci)=>{
             const pr=(data.presupuestos||[]).find(p=>p.categoria===c);const bud=+(pr?.monto)||0;const gas=(porCat[c]||{m:0}).m;const pc=bud>0?gas/bud*100:0;
             const col=pc>100?"var(--red)":pc>=80?"#f97316":"var(--green)";
             return(<tr key={c}><td><strong>{c}</strong></td>
-              <td><input type="number" step="1" min="0" key={c+bud} defaultValue={bud||""} placeholder="Sin límite" style={{width:110}} onBlur={e=>{const v=+e.target.value||0;if(v!==bud)save("presupuestos","pres-"+ci,{id:"pres-"+ci,categoria:c,monto:v});}}/></td>
+              <td><label className="pres-inp"><span>S/</span><input type="number" step="1" min="0" key={c+bud} defaultValue={bud||""} placeholder="Sin límite" onBlur={e=>{const v=+e.target.value||0;if(v!==bud){const pid="pres-"+(data.zonaActual?data.zonaActual.nombre+"-":"")+ci;save("presupuestos",pid,{id:pid,categoria:c,monto:v});}}}/></label></td>
               <td>{fmt(gas)}</td>
               <td>{bud>0?<div style={{display:"flex",alignItems:"center",gap:8}}><div style={{flex:1,minWidth:80,height:8,background:"rgba(0,0,0,.08)",borderRadius:4,overflow:"hidden"}}><div style={{width:Math.min(100,pc)+"%",height:"100%",background:col}}/></div><span style={{fontSize:11,fontWeight:700,color:col,minWidth:44}}>{pc.toFixed(0)}%</span></div>:<span style={{color:"var(--muted)",fontSize:11}}>—</span>}</td></tr>);
           })}</tbody>
@@ -1704,8 +1713,8 @@ function GastosAdicionales({data,save,del,sesionUsuario=null}){
       <div className="section">
         <div className="section-header"><h3>Salidas de efectivo — {nombreMes(mes)}</h3>
           <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
-            <select value={catF} onChange={e=>setCatF(e.target.value)}><option value="todas">Todas las categorías</option>{CAT_SALIDAS.map(c=><option key={c} value={c}>{c}</option>)}</select>
-            <select value={provF} onChange={e=>setProvF(e.target.value)}><option value="todos">Todos los proveedores</option>{prov.map(p=><option key={p.id} value={p.id}>{p.nombre}</option>)}</select>
+            <select className="inp-s" value={catF} onChange={e=>setCatF(e.target.value)}><option value="todas">Todas las categorías</option>{CAT_SALIDAS.map(c=><option key={c} value={c}>{c}</option>)}</select>
+            <select className="inp-s" value={provF} onChange={e=>setProvF(e.target.value)}><option value="todos">Todos los proveedores</option>{prov.map(p=><option key={p.id} value={p.id}>{p.nombre}</option>)}</select>
             <button className="btn btn-secondary btn-sm" onClick={exportar} disabled={!lista.length}>⬇ Excel (CSV)</button>
             <button className="btn btn-primary btn-sm" onClick={abrirNuevo}><Icon name="plus" size={13}/> Registrar salida</button>
           </div>
@@ -2567,11 +2576,11 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
       <div className="section">
         <div className="section-header"><h3>Flujo de caja</h3></div>
         <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:12}}>Muestra la plata que entra y la que sale cada mes (y semana por semana). Las compras de mercadería salen el día que registras el lote. Los costos fijos (alquileres, POS, SIM y sueldos) se reparten por días.</div>
-        <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"center"}}>
-          <select value={anio} onChange={e=>setAnio(e.target.value)}>{anios.map(a=><option key={a} value={a}>{a}</option>)}</select>
-          <label style={{fontSize:12}}>Saldo inicial de caja S/ <input type="number" value={saldo0} onChange={e=>guardarSaldo(e.target.value)} style={{width:100}} placeholder="0"/></label>
-          <label style={{fontSize:12}}>Mercadería sale según <select value={modoC} onChange={e=>setModoC(e.target.value)}><option value="lotes">lotes registrados</option><option value="pagos">pagos que registré</option></select></label>
-          <label style={{fontSize:12,display:"flex",gap:6,alignItems:"center"}}><input type="checkbox" checked={incIni} onChange={e=>setIncIni(e.target.checked)}/> Contar el stock inicial como compra</label>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:12,alignItems:"end"}}>
+          <div className="form-group" style={{margin:0}}><label>Año</label><select value={anio} onChange={e=>setAnio(e.target.value)}>{anios.map(a=><option key={a} value={a}>{a}</option>)}</select></div>
+          <div className="form-group" style={{margin:0}}><label>Saldo inicial de caja (S/)</label><input type="number" value={saldo0} onChange={e=>guardarSaldo(e.target.value)} placeholder="0"/></div>
+          <div className="form-group" style={{margin:0}}><label>Mercadería sale según</label><select value={modoC} onChange={e=>setModoC(e.target.value)}><option value="lotes">Lotes registrados</option><option value="pagos">Pagos que registré</option></select></div>
+          <label style={{fontSize:13,display:"flex",gap:8,alignItems:"center",padding:"10px 0",cursor:"pointer"}}><input type="checkbox" checked={incIni} onChange={e=>setIncIni(e.target.checked)} style={{width:16,height:16}}/> Contar el stock inicial como compra</label>
         </div>
       </div>
       <div className="cards">
@@ -2755,6 +2764,93 @@ function EstadoResultados({data}){
         </table></div>
         <div style={{fontSize:11,color:"var(--muted)",marginTop:8,lineHeight:1.7}}>Usa los mismos cálculos del Dashboard (costo real con planograma, estimado sin él) y suma las cobranzas de las máquinas sin POS con su costo estimado, por eso la utilidad puede diferir un poco del Dashboard. El mes en curso aún está incompleto. Las compras de mercadería y las inversiones no entran aquí: se ven en el Flujo de caja.</div>
       </div>
+    </div>
+  );
+}
+// ─── Zonas de operación (Mina, Arequipa…): cada zona ve solo sus máquinas, productos, almacén, ventas y gastos ───
+const ZONA_DEF="Arequipa";
+const zonaDe=(r)=>(r&&r.zona)||ZONA_DEF;
+const ZONA_COLS=["maquinas","productos","proveedores","ingresosLote","gastos","pagosProveedor","depositosPos","presupuestos","repuestos","listasPrecios"];
+function filtrarZona(d,zona){
+  if(!d)return d;
+  if(!zona||zona==="todas")return{...d,zonaActual:null};
+  const cfg=(d.zonas||[]).find(z=>z.nombre===zona)||{nombre:zona,modelo:"propio"};
+  const dz=(r)=>zonaDe(r)===zona;
+  const maqs=(d.maquinas||[]).filter(dz);
+  const mids=new Set(maqs.map(m=>m.id));
+  const prods=(d.productos||[]).filter(dz);
+  const pids=new Set(prods.map(p=>p.id));
+  const porMaq=(l)=>(l||[]).filter(r=>mids.has(r.maquinaId));
+  const cafs=(d.cafeteras||[]).filter(c=>!c.maquinaId||mids.has(c.maquinaId));
+  const cids=new Set(cafs.map(c=>c.id));
+  const todasM=new Set((d.maquinas||[]).map(m=>m.id));
+  return{...d,zonaActual:cfg,
+    maquinas:maqs,productos:prods,cafeteras:cafs,
+    ventas:porMaq(d.ventas),ventasAtento:porMaq(d.ventasAtento),cobranzas:porMaq(d.cobranzas),
+    stockMaquina:porMaq(d.stockMaquina),tickets:porMaq(d.tickets),planogramas:porMaq(d.planogramas),
+    fotosMaquina:porMaq(d.fotosMaquina),devolucionesClientes:porMaq(d.devolucionesClientes),
+    recargas:porMaq(d.recargas),sugerencias:porMaq(d.sugerencias),devoluciones:porMaq(d.devoluciones),
+    ventasCafeteras:(d.ventasCafeteras||[]).filter(v=>cids.has(v.cafeteraId)),
+    traslados:(d.traslados||[]).filter(t=>mids.has(t.maquinaId)||pids.has(t.productoId)),
+    stock:(d.stock||[]).filter(x=>pids.has(x.productoId)),
+    lotes:(d.lotes||[]).filter(l=>pids.has(l.productoId)),
+    gastos:(d.gastos||[]).filter(g=>g.maquinaId&&todasM.has(g.maquinaId)?mids.has(g.maquinaId):dz(g)),
+    proveedores:(d.proveedores||[]).filter(dz),ingresosLote:(d.ingresosLote||[]).filter(dz),
+    pagosProveedor:(d.pagosProveedor||[]).filter(dz),depositosPos:(d.depositosPos||[]).filter(dz),
+    presupuestos:(d.presupuestos||[]).filter(dz),repuestos:(d.repuestos||[]).filter(dz),
+    listasPrecios:(d.listasPrecios||[]).filter(dz)};
+}
+// Precios de una zona con minimarket: costo del minimarket → lo que le pagas, precio de su tienda y precio sugerido en la máquina
+function precioZonaTienda(costoTienda,z){
+  const c=+costoTienda;if(!(c>0)||!z)return null;
+  const pt=+z.pctTienda||0,pm=+z.pctMio||0,pe=+z.pctExtra||0;
+  const pagas=Math.round(c*(1+pt/100)*100)/100;
+  const precioTienda=Math.round(c*(1+(pt+pm)/100)*100)/100;
+  const precioMaq=Math.ceil(precioTienda*(1+pe/100)*10-1e-9)/10;
+  return{pagas,precioTienda,precioMaq,ganas:Math.round((precioMaq-pagas)*100)/100};
+}
+function Zonas({data,dataZ,save,setZona}){
+  const zonas=data.zonas||[];
+  const mes=mesActual();const [i,f]=rangoDeMes(mes);
+  const [edit,setEdit]=useState(null);
+  const [nueva,setNueva]=useState(null);
+  const guardar=async(z)=>{await save("zonas",z.id,{id:z.id,nombre:z.nombre.trim(),modelo:z.modelo,pctTienda:+z.pctTienda||0,pctMio:+z.pctMio||0,pctExtra:+z.pctExtra||0});setEdit(null);setNueva(null);};
+  const filas=zonas.map(z=>{
+    const maqs=data.maquinas.filter(m=>zonaDe(m)===z.nombre);const ids=new Set(maqs.map(m=>m.id));
+    const ventas=data.ventas.filter(v=>ids.has(v.maquinaId)&&v.fecha>=i&&v.fecha<=f).reduce((a,v)=>a+(+v.ingreso||0),0);
+    const prods=data.productos.filter(p=>zonaDe(p)===z.nombre).length;
+    const deuda=0;
+    return{z,maqs:maqs.length,activas:maqs.filter(m=>m.activa!==false).length,ventas,prods};
+  });
+  const Form=({v,setV})=>(<div className="modal-overlay"><div className="modal">
+    <h3>{v.creando?"Nueva zona":"Editar zona: "+v.nombre}</h3>
+    <div className="form-group"><label>Nombre</label><input value={v.nombre} onChange={e=>setV({...v,nombre:e.target.value})} placeholder="Ej: Mina, Cusco…"/></div>
+    <div className="form-group"><label>Tipo de operación</label><select value={v.modelo} onChange={e=>setV({...v,modelo:e.target.value})}><option value="propio">Propia (compro y fijo mis precios)</option><option value="tienda">Con minimarket (reparto de ganancia)</option></select></div>
+    {v.modelo==="tienda"&&<div className="form-row">
+      <div className="form-group"><label>% del minimarket</label><input type="number" value={v.pctTienda} onChange={e=>setV({...v,pctTienda:e.target.value})}/></div>
+      <div className="form-group"><label>% mío</label><input type="number" value={v.pctMio} onChange={e=>setV({...v,pctMio:e.target.value})}/></div>
+    </div>}
+    {v.modelo==="tienda"&&<div className="form-group"><label>% extra que se sube en la máquina (todo mío)</label><input type="number" value={v.pctExtra} onChange={e=>setV({...v,pctExtra:e.target.value})}/></div>}
+    {v.modelo==="tienda"&&(()=>{const r=precioZonaTienda(10,v);return r?<div className="info-box" style={{fontSize:12}}>Ejemplo con costo S/ 10.00: pagas S/ {r.pagas.toFixed(2)} · tienda vende a S/ {r.precioTienda.toFixed(2)} · máquina S/ {r.precioMaq.toFixed(2)} · ganas S/ {r.ganas.toFixed(2)} por unidad.</div>:null;})()}
+    <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>{setEdit(null);setNueva(null);}}>Cancelar</button><button className="btn btn-primary" disabled={!v.nombre.trim()} onClick={()=>guardar(v)}>Guardar</button></div>
+  </div></div>);
+  return(
+    <div>
+      <div className="section">
+        <div className="section-header"><h3>Zonas de operación</h3><button className="btn btn-primary btn-sm" onClick={()=>setNueva({id:uid(),creando:true,nombre:"",modelo:"propio",pctTienda:"10",pctMio:"20",pctExtra:"10"})}><Icon name="plus" size={13}/> Nueva zona</button></div>
+        <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:10}}>Cada zona tiene sus propias máquinas, productos, almacén, proveedores, ventas y gastos. Elige la zona arriba a la izquierda (menú) y toda la app se filtra. Para pasar una máquina a otra zona, edítala en Máquinas. Ventas de {nombreMes(mes)}.</div>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Zona</th><th>Operación</th><th>Máquinas</th><th>Productos</th><th>Ventas del mes</th><th>Acciones</th></tr></thead>
+          <tbody>{filas.map(({z,maqs,activas,ventas,prods})=>(<tr key={z.id}>
+            <td><strong>{z.nombre}</strong></td>
+            <td style={{fontSize:12}}>{z.modelo==="tienda"?<span>Con minimarket: {+z.pctTienda||0}% tienda · {+z.pctMio||0}% mío · +{+z.pctExtra||0}% extra mío</span>:"Propia"}</td>
+            <td>{activas} <span style={{color:"var(--muted)",fontSize:11}}>de {maqs}</span></td><td>{prods}</td><td><strong>{fmt(ventas)}</strong></td>
+            <td style={{whiteSpace:"nowrap"}}><button className="btn btn-secondary btn-sm" onClick={()=>setZona(z.nombre)}>Ver esta zona</button> <button className="btn btn-secondary btn-sm" onClick={()=>setEdit({...z,pctTienda:String(z.pctTienda??""),pctMio:String(z.pctMio??""),pctExtra:String(z.pctExtra??"")})}><Icon name="edit" size={12}/></button></td></tr>))}
+            {filas.length===0&&<tr><td colSpan={6} style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Aún no hay zonas.</td></tr>}</tbody>
+        </table></div>
+      </div>
+      {edit&&<Form v={edit} setV={setEdit}/>}
+      {nueva&&<Form v={nueva} setV={setNueva}/>}
     </div>
   );
 }
@@ -3082,7 +3178,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
   const [nuevoLote,setNuevoLote]=useState(null); // {proveedorId,factura,q,filas:{[productoId]:{cantidad,costo,fechaVenc}}}
   const [guardandoLote,setGuardandoLote]=useState(false);
   const [entrada,setEntrada]=useState(null); // {producto, cantidad, fechaVenc, costo, proveedorId, factura}
-  const FORM0={nombre:"",costo:"",margen:"",precioVenta:"",proveedor:"",fecha:"",cantidad:"",minimo:"",fechaReg:"",fechaVenc:""};
+  const FORM0={nombre:"",costoTienda:"",costo:"",margen:"",precioVenta:"",proveedor:"",fecha:"",cantidad:"",minimo:"",fechaReg:"",fechaVenc:""};
   const [form,setForm]=useState(FORM0);
 
   const est=(c,m)=>c&&m?(+c*(1+ +m/100)).toFixed(2):"";
@@ -3101,7 +3197,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
   const abrirEditar=(p)=>{
     const s=stockDe(p.id);
     setForm({
-      nombre:p.nombre||"",costo:String(p.costo??""),margen:String(p.margen??""),
+      nombre:p.nombre||"",costoTienda:p.costoTienda!=null?String(p.costoTienda):"",costo:String(p.costo??""),margen:String(p.margen??""),
       precioVenta:String(p.precioVenta||""),
       proveedor:p.proveedor||"",fecha:p.fecha||ahoraLocal().fecha,
       cantidad:s?String(s.cantidad):"",minimo:s?String(s.minimo):"",
@@ -3118,6 +3214,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
       nombre:form.nombre.trim(),costo:+form.costo,margen:(mReal(form.costo,form.precioVenta)!=null?mReal(form.costo,form.precioVenta):(+form.margen||0)),
       precioVenta:form.precioVenta?+form.precioVenta:(isNaN(e)?+form.costo:e),
       proveedor:form.proveedor,fecha:form.fecha,
+      costoTienda:form.costoTienda!==""&&form.costoTienda!=null?+form.costoTienda:null,
     };
     setModal(false);
     const pid=editando?editando.id:uid();
@@ -3328,6 +3425,12 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
           <div className="form-group"><label>Nombre</label><input value={form.nombre} onChange={e=>setForm({...form,nombre:e.target.value})} placeholder="Ej: Coca Cola 500ml"/></div>
           <div className="form-group"><label>Fecha de registro</label><input type="date" value={form.fecha} onChange={e=>setForm({...form,fecha:e.target.value})}/></div>
         </div>
+        {data.zonaActual?.modelo==="tienda"&&(()=>{const z=data.zonaActual;const r=precioZonaTienda(form.costoTienda,z);return(
+          <div className="info-box" style={{marginBottom:10}}>
+            <div style={{fontWeight:700,marginBottom:6}}>⛏️ {z.nombre}: precio según el minimarket</div>
+            <div className="form-group" style={{marginBottom:6}}><label>Costo del minimarket (S/)</label><input type="number" step="0.01" value={form.costoTienda} onChange={e=>{const v=e.target.value;const rr=precioZonaTienda(v,z);setForm({...form,costoTienda:v,...(rr?{costo:String(rr.pagas),precioVenta:String(rr.precioMaq)}:{})});}} placeholder="Lo que le cuesta al minimarket"/></div>
+            {r?<div style={{fontSize:12,lineHeight:1.7}}>Tú le pagas al minimarket: <strong>S/ {r.pagas.toFixed(2)}</strong> (costo +{+z.pctTienda||0}%)<br/>Precio en su tienda: <strong>S/ {r.precioTienda.toFixed(2)}</strong> (costo +{(+z.pctTienda||0)+(+z.pctMio||0)}%)<br/>Precio sugerido en la máquina: <strong>S/ {r.precioMaq.toFixed(2)}</strong> (+{+z.pctExtra||0}% extra)<br/>Tú ganas por unidad: <strong style={{color:"var(--green)"}}>S/ {r.ganas.toFixed(2)}</strong><br/><span style={{color:"var(--muted)"}}>Ya se llenaron el costo y el precio de abajo; puedes cambiarlos.</span></div>:<div style={{fontSize:11,color:"var(--muted)"}}>Escribe el costo del minimarket y se calculan solos tu costo y el precio de venta.</div>}
+          </div>);})()}
         <div className="form-row">
           <div className="form-group"><label>Costo (S/)</label><input type="number" step="0.01" value={form.costo} onChange={e=>setForm({...form,costo:e.target.value})}/></div>
           <div className="form-group"><label>Margen (%)</label><input type="number" value={form.margen} onChange={e=>setForm({...form,margen:e.target.value})}/></div>
@@ -3483,7 +3586,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
     await save("contratosPos",id,{id,nombre:nuevoPos.nombre.trim(),proveedor:nuevoPos.proveedor.trim(),idAfiliacion:"",tasaNacional:n(nuevoPos.tasa),tasaForaneaVisa:n(nuevoPos.tasa),tasaForaneaMc:n(nuevoPos.tasa),fijoOperacion:n(nuevoPos.fijo),alquilerMensual:n(nuevoPos.alquiler),igv:n(nuevoPos.igv),principal:false,activo:true,notas:""});
     setForm(f=>({...f,conPos:true,contratoPosId:id}));setNuevoPos(null);notificar("POS creado y asignado a esta máquina");
   };
-  const EF={nombre:"",ubicacion:"",alquiler:"",comercioAtento:"",conPos:false,comisionPos:String(COMISION_POS_DEFECTO),contratoPosId:"",simMensual:"20",pagoPos:"",pagoTelemetria:"",fechaInversion:"",margenGanancia:"40",costoInversion:"",tipo:"expendedora",activa:true};const [form,setForm]=useState(EF);
+  const EF={zona:"",nombre:"",ubicacion:"",alquiler:"",comercioAtento:"",conPos:false,comisionPos:String(COMISION_POS_DEFECTO),contratoPosId:"",simMensual:"20",pagoPos:"",pagoTelemetria:"",fechaInversion:"",margenGanancia:"40",costoInversion:"",tipo:"expendedora",activa:true};const [form,setForm]=useState(EF);
   const doSave=async()=>{
     if(!form.nombre||(form.activa&&!form.ubicacion))return;
     if(editando&&!!editando.activa!==!!form.activa&&!window.confirm("¿Estás seguro de que deseas cambiar la actividad de esta máquina de "+(editando.activa?"Trabajando":"Parada")+" a "+(form.activa?"Trabajando":"Parada")+"?"))return;
@@ -3494,8 +3597,8 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
       if((data.cafeteras||[]).some(c=>c.maquinaId===maqId))return;
       const cid=uid();await save("cafeteras",cid,{id:cid,nombre:String(form.nombre).trim(),ubicacion:form.ubicacion,maquinaId:maqId,insumosPendientes:true,margenGanancia:100,creadoEn:today()});
     };
-    if(editando)await save("maquinas",editando.id,{...editando,tipo:form.tipo||"expendedora",activa:!!form.activa,nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,simMensual:form.simMensual===""?20:+form.simMensual,pagoPos:+form.pagoPos||0,pagoTelemetria:+form.pagoTelemetria||0,fechaInversion:form.fechaInversion||null});
-    else{const id=uid();await save("maquinas",id,{id,tipo:form.tipo||"expendedora",nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,simMensual:form.simMensual===""?20:+form.simMensual,pagoPos:+form.pagoPos||0,pagoTelemetria:+form.pagoTelemetria||0,fechaInversion:form.fechaInversion||null,activa:!!form.activa});if(quiereCafetera)await crearCafetera(id);}
+    if(editando)await save("maquinas",editando.id,{...editando,zona:form.zona||editando.zona||ZONA_DEF,tipo:form.tipo||"expendedora",activa:!!form.activa,nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,simMensual:form.simMensual===""?20:+form.simMensual,pagoPos:+form.pagoPos||0,pagoTelemetria:+form.pagoTelemetria||0,fechaInversion:form.fechaInversion||null});
+    else{const id=uid();await save("maquinas",id,{id,...(form.zona?{zona:form.zona}:{}),tipo:form.tipo||"expendedora",nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,simMensual:form.simMensual===""?20:+form.simMensual,pagoPos:+form.pagoPos||0,pagoTelemetria:+form.pagoTelemetria||0,fechaInversion:form.fechaInversion||null,activa:!!form.activa});if(quiereCafetera)await crearCafetera(id);}
     if(maqExistente&&quiereCafetera){
       const cafV=(data.cafeteras||[]).find(c=>c.maquinaId===maqExistente.id);
       if(cafV)await save("cafeteras",cafV.id,{...cafV,nombre:String(form.nombre).trim(),ubicacion:form.ubicacion});
@@ -3556,7 +3659,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
             <td><div onClick={()=>save("maquinas",m.id,{...m,conPos:!m.conPos,comisionPos:!m.conPos?(+m.comisionPos||COMISION_POS_DEFECTO):(+m.comisionPos||0)})} title="Toca para cambiar entre Con POS y Sin POS" style={{cursor:"pointer",display:"inline-block"}}>{m.conPos?<span className="badge blue">POS {+m.comisionPos||0}%</span>:<span className="badge" style={{opacity:.7}}>Sin POS</span>}</div></td>
             <td><div onClick={()=>setConfirmEstado(m)} style={{display:"inline-flex",alignItems:"center",gap:5,cursor:"pointer",padding:"3px 9px",borderRadius:20,fontSize:10,fontWeight:700,userSelect:"none",background:m.activa?"rgba(16,185,129,.15)":"rgba(239,68,68,.15)",color:m.activa?"var(--green)":"var(--red)"}}><span style={{width:6,height:6,borderRadius:"50%",background:m.activa?"var(--green)":"var(--red)",display:"inline-block"}}/>{m.activa?"Trabajando":"Parada"}</div></td>
             <td><div style={{display:"flex",gap:5}}>
-              <button className="btn btn-secondary btn-sm" onClick={()=>{setForm({nombre:m.nombre,ubicacion:m.ubicacion,alquiler:String(m.alquiler),comercioAtento:m.comercioAtento||"",conPos:!!m.conPos,comisionPos:String(m.comisionPos||COMISION_POS_DEFECTO),contratoPosId:m.contratoPosId||"",margenGanancia:String(m.margenGanancia!=null?m.margenGanancia:40),costoInversion:m.costoInversion?String(m.costoInversion):"",simMensual:String(m.simMensual!=null?m.simMensual:20),pagoPos:m.pagoPos?String(m.pagoPos):"",pagoTelemetria:m.pagoTelemetria?String(m.pagoTelemetria):"",fechaInversion:m.fechaInversion||"",tipo:m.tipo||((data.cafeteras||[]).some(c=>c.maquinaId===m.id)?"cafetera":"expendedora"),activa:m.activa!==false});setEditando(m);setModal(true);}}><Icon name="edit" size={12}/> Editar</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>{setForm({zona:m.zona||ZONA_DEF,nombre:m.nombre,ubicacion:m.ubicacion,alquiler:String(m.alquiler),comercioAtento:m.comercioAtento||"",conPos:!!m.conPos,comisionPos:String(m.comisionPos||COMISION_POS_DEFECTO),contratoPosId:m.contratoPosId||"",margenGanancia:String(m.margenGanancia!=null?m.margenGanancia:40),costoInversion:m.costoInversion?String(m.costoInversion):"",simMensual:String(m.simMensual!=null?m.simMensual:20),pagoPos:m.pagoPos?String(m.pagoPos):"",pagoTelemetria:m.pagoTelemetria?String(m.pagoTelemetria):"",fechaInversion:m.fechaInversion||"",tipo:m.tipo||((data.cafeteras||[]).some(c=>c.maquinaId===m.id)?"cafetera":"expendedora"),activa:m.activa!==false});setEditando(m);setModal(true);}}><Icon name="edit" size={12}/> Editar</button>
               {!soloEditar&&<button className="btn btn-danger btn-sm" onClick={()=>setConfirmDel(m)}><Icon name="trash" size={12}/></button>}
             </div></td>
           </tr>))}</tbody>
@@ -3574,6 +3677,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
           </div>
           <div style={{fontSize:11,color:"var(--muted)",marginTop:4}}>{form.activa?"La máquina está instalada y vendiendo.":"Parada: queda registrada sin ubicación obligatoria y no cuenta en Dashboard, rentabilidad ni alquiler. Cuando encuentres lugar, edítala y cámbiala a Trabajando."}</div>
         </div>
+        {(data.zonas||[]).length>1&&<div className="form-group"><label>Zona de operación</label><select value={form.zona||""} onChange={e=>setForm({...form,zona:e.target.value})}><option value="">{data.zonaActual?data.zonaActual.nombre+" (zona actual)":ZONA_DEF+" (por defecto)"}</option>{data.zonas.map(z=><option key={z.id} value={z.nombre}>{z.nombre}</option>)}</select></div>}
         <div className="form-group"><label>Ubicación{!form.activa&&" (opcional mientras esté parada)"}</label><input value={form.ubicacion} onChange={e=>setForm({...form,ubicacion:e.target.value})} placeholder={form.activa?"Ej: CC Real Plaza - Piso 2":"Por definir"}/></div>
         <div className="form-group"><label>Alquiler mensual (S/)</label><input type="number" step="0.01" value={form.alquiler} onChange={e=>setForm({...form,alquiler:e.target.value})}/></div>
         <div className="form-group"><label>Costo de la máquina / inversión (S/)</label><input type="number" step="0.01" min="0" value={form.costoInversion} onChange={e=>setForm({...form,costoInversion:e.target.value})} placeholder="Lo que costó comprar e instalar la máquina"/>
@@ -10373,6 +10477,7 @@ const ADMIN_NAV=[
   {id:"alertas",label:"Alertas de control",icon:"bolt"},
   {id:"flujoCaja",label:"Flujo de caja",icon:"money"},
   {id:"estadoResultados",label:"Estado de resultados",icon:"chart"},
+  {id:"zonas",label:"Zonas",icon:"machine"},
   {id:"recomendaciones",label:"Recomendaciones",icon:"bolt"},
   {id:"horario",label:"Horario semanal",icon:"calendar"},
   {section:"Catálogo"},
@@ -10441,7 +10546,7 @@ const ALMACENERO_NAV=[
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
 ];
 const TITLES={
-  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",alertas:"Alertas de control",horario:"Horario semanal",mihorario:"Mi horario",
+  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",zonas:"Zonas de operación",alertas:"Alertas de control",horario:"Horario semanal",mihorario:"Mi horario",
   gastos:"Salidas de efectivo",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
@@ -10472,7 +10577,7 @@ const MENU_AGRUPADO=[
   {section:"Almacén",items:["g_productos","g_movimientos","repuestos"]},
   {section:"Ventas y cobros",items:["g_ventas","g_fotos","g_cobranzas","g_pos","devolucionesClientes","gastos"]},
   {section:"Cafeteras",items:["g_cafeteras"]},
-  {section:"Administración",items:["g_equipo"]},
+  {section:"Administración",items:["g_equipo","zonas"]},
 ];
 function construirMenuAgrupado(navBase,idsOk){
   const hoja=(id)=>navBase.find(x=>x.id===id);
@@ -10522,7 +10627,12 @@ function LectorFotosFondo({data,recargar}){
   return null;
 }
 export default function App(){
-  const{data:dataBruta,save,saveMulti,del,syncing,pausePolling,resumePolling,loadAll}=useFirebase();
+  const{data:dataCruda,save,saveMulti,del,syncing,pausePolling,resumePolling,loadAll}=useFirebase();
+  const [zona,setZonaSt]=useState(()=>{try{return localStorage.getItem("gamar_zona")||"todas";}catch(e){return "todas";}});
+  const setZona=(z)=>{setZonaSt(z);try{localStorage.setItem("gamar_zona",z);}catch(e){}};
+  const dataBruta=useMemo(()=>filtrarZona(dataCruda,zona),[dataCruda,zona]);
+  // Si la zona guardada ya no existe (por ejemplo, cambió de nombre), se vuelve a "todas"
+  useEffect(()=>{if(dataCruda&&Array.isArray(dataCruda.zonas)&&dataCruda.zonas.length&&zona!=="todas"&&!dataCruda.zonas.some(z=>z.nombre===zona))setZona("todas");},[dataCruda,zona]);
   setContratosPos(dataBruta?.contratosPos); // las tarifas del contrato quedan disponibles para todos los cálculos de esta pantalla
   // Las máquinas paradas no aparecen en ninguna lista salvo en la pantalla Máquinas. Los registros históricos aún pueden resolver su nombre (find cae a la lista completa).
   const data=useMemo(()=>{
@@ -10635,7 +10745,7 @@ export default function App(){
   const dateStr=new Date().toLocaleDateString("es-PE",{weekday:"short",day:"numeric",month:"short"});
   const RC=()=>{
     // Wrap save to auto-pause/resume polling
-    const saveWrapped=async(col,id,val)=>{pausePolling();try{await save(col,id,val);}finally{setTimeout(resumePolling,2000);}};
+    const saveWrapped=async(col,id,val)=>{pausePolling();try{if(zona!=="todas"&&ZONA_COLS.includes(col)&&val&&typeof val==="object"&&!val.zona)val={...val,zona};await save(col,id,val);}finally{setTimeout(resumePolling,2000);}};
     const delWrapped=async(col,id)=>{pausePolling();try{await del(col,id);}finally{setTimeout(resumePolling,2000);}};
     switch(tab){
     case "dashboard":    return <Dashboard data={data} recargar={()=>loadAll(true)}/>;
@@ -10659,6 +10769,7 @@ export default function App(){
     case "listaPreciosCampo": return <ListaPreciosCampo data={data} maqsFiltro={maqsAsignadasHoy}/>;
     case "recomendaciones": return <Recomendaciones data={data} save={saveWrapped} sesionUsuario={sesionUsuario}/>;
     case "alertas": return <AlertasControl data={data}/>;
+    case "zonas":        return <Zonas data={dataCruda} dataZ={data} save={saveWrapped} setZona={setZona}/>;
     case "estadoResultados": return <EstadoResultados data={data}/>;
     case "flujoCaja": return <FlujoCaja data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "rentabilidad": return <Rentabilidad data={data} maqsFiltro={maqsAsignadasHoy} recargar={()=>loadAll(true)}/>;
@@ -10696,6 +10807,10 @@ export default function App(){
           <Logo/>
           <button style={{background:"none",border:"none",color:"var(--muted)",cursor:"pointer",padding:4,display:"flex"}} onClick={cerrar}><Icon name="close" size={18}/></button>
         </div>
+        {(dataCruda?.zonas||[]).length>1&&<div style={{padding:"8px 14px 2px"}}><div style={{fontSize:9,fontWeight:700,color:"#64748b",textTransform:"uppercase",letterSpacing:".08em",marginBottom:4}}>Zona de operación</div>
+          <select value={zona} onChange={e=>setZona(e.target.value)} style={{width:"100%",padding:"8px 10px",borderRadius:8,background:"#1a2235",color:"#f1f5f9",border:"1px solid "+(zona==="todas"?"#1e2d45":"var(--accent)"),fontSize:13,fontWeight:600,fontFamily:"inherit"}}>
+            <option value="todas">🌎 Todas las zonas</option>{dataCruda.zonas.map(z=><option key={z.id} value={z.nombre}>{z.modelo==="tienda"?"⛏️":"📍"} {z.nombre}</option>)}
+          </select></div>}
         <div className="sidebar-role">{ROL_ICONO[rolUsuario]||ROL_ICONO[usuario]} <span style={{display:"flex",flexDirection:"column",gap:1}}><strong style={{color:"#e2e8f0",fontSize:12}}>{nombreUsuario}</strong><span style={{color:"#64748b",fontSize:10,textTransform:"capitalize"}}>{rolUsuario}</span></span></div>
         <nav className="nav">
           {menu.map((item,i)=>item.section
