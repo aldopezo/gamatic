@@ -318,6 +318,8 @@ const TABLE_MAP={
   contratosPos:'contratos_pos',
   niubizReportes:'niubiz_reportes',
   pagosProveedor:'pagos_proveedor',
+  depositosPos:'depositos_pos',
+  presupuestos:'presupuestos',
   stockMaquina:'stock_maquina',
   sencillo:'sencillo',
   tickets:'tickets',
@@ -384,7 +386,7 @@ function useFirebase(){
       const tables=['productos','proveedores','maquinas','stock','traslados','ventas',
         'cobranzas','gastos','sugerencias','devoluciones','stock_maquina','sencillo',
         'tickets','productos_eco','personal','usuarios','listas_precios','cafeteras',
-        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor'];
+        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor','depositos_pos','presupuestos'];
       // Supabase devuelve máx. 1000 filas por consulta: se pide por páginas para no perder ventas
       const traerTodo=async(t)=>{
         const cols=t==='ventas_atento'?COLS_ATENTO:'*';
@@ -413,14 +415,14 @@ function useFirebase(){
       const [productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,stockMaquina,sencillo,
         tickets,productosEco,personal,usuarios,listasPrecios,cafeteras,
-        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor]=results.map(r=>toCamel(r.data||[]));
+        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos]=results.map(r=>toCamel(r.data||[]));
 
       if(!mountedRef.current)return;
       const newData={
         productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,
         stockMaquina,sencillo,tickets,productosEco,personal,
-        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,
+        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,
         horario:horarioObj,
       };
       // Solo actualiza si los datos cambiaron — evita re-renders innecesarios que cierran modales
@@ -700,7 +702,7 @@ function Dashboard({data,recargar=null}){
   const maqIds=maqList.map(m=>m.id);
   const ventasMes=data.ventas.filter(v=>v.fecha?.startsWith(mes)&&maqIds.includes(v.maquinaId));
   const cobranzasMes=data.cobranzas.filter(c=>c.fecha?.startsWith(mes)&&maqIds.includes(c.maquinaId));
-  const gastosMes=data.gastos.filter(g=>g.fecha?.startsWith(mes)&&(maqFiltro==="todas"||!g.maquinaId||g.maquinaId===maqFiltro));
+  const gastosMes=data.gastos.filter(g=>gastoOperativo(g)&&g.fecha?.startsWith(mes)&&(maqFiltro==="todas"||!g.maquinaId||g.maquinaId===maqFiltro));
   const tv=ventasMes.reduce((s,v)=>s+(v.ingreso||0),0);
   const tc=cobranzasMes.reduce((s,c)=>s+(c.monto||0),0);
   const ta=maqList.reduce((s,m)=>s+(m.alquiler||0),0);
@@ -1344,8 +1346,11 @@ function LotesProveedores({data,sesionUsuario=null,recargar=null,esAdmin=false,v
 }
 
 // ─── DEPÓSITO POS: cuánto debe depositar el proveedor del POS (tarjeta y QR, menos comisión) ─────
-function DepositoPOS({data}){
+function DepositoPOS({data,save,del,sesionUsuario=null}){
   const hoy=ahoraLocal().fecha;
+  const [dlg,setDlg]=useState(null); // {fecha,esperado,monto,fechaRec,comentario}
+  const [soloPend,setSoloPend]=useState(false);
+  const [nb,setNb]=useState({}); // por fecha de venta: lo que dice el reporte de Niubiz que depositó
   const hace7=(()=>{const d=new Date(hoy+"T12:00:00");d.setDate(d.getDate()-6);return d.toISOString().slice(0,10);})();
   const [desde,setDesde]=useState(hace7);
   const [hasta,setHasta]=useState(hoy);
@@ -1357,6 +1362,17 @@ function DepositoPOS({data}){
   useEffect(()=>{let vivo=true;setCargando(true);setError("");
     cargarPagosAtento(desde,hasta).then(r=>{if(vivo){setTrans(r);setCargando(false);}}).catch(e=>{if(vivo){setError(e.message||"No se pudieron cargar las ventas");setTrans([]);setCargando(false);}});
     return()=>{vivo=false;};},[desde,hasta,(data.ventasAtento||[]).length]);
+  useEffect(()=>{let vivo=true;
+    (async()=>{try{
+      let todo=[];
+      for(let d=0;;d+=1000){
+        const {data:rows,error:er}=await supabase.from("niubiz_operaciones").select("fecha,depositado,importe").eq("es_cargo",false).gte("fecha",desde).lte("fecha",hasta).order("id",{ascending:true}).range(d,d+999);
+        if(er)throw er;todo=todo.concat(rows||[]);if(!rows||rows.length<1000)break;
+      }
+      const m={};todo.forEach(r=>{const x=(m[r.fecha]=m[r.fecha]||{dep:0,imp:0,n:0});x.dep+=+r.depositado||0;x.imp+=+r.importe||0;x.n++;});
+      if(vivo)setNb(m);
+    }catch(_){if(vivo)setNb({});}})();
+    return()=>{vivo=false;};},[desde,hasta,(data.niubizReportes||[]).length]);
   const tarPrincDep=leerTarifaPOS();
   const sel=trans.filter(t=>esPagoElectronico(t.pago)&&maqsPOS.some(m=>m.id===t.maquinaId)&&(maqF==="todas"||t.maquinaId===maqF));
   const esQR=(t)=>/qr|yape|plin/i.test(t.pago+" "+t.tecnologia);
@@ -1378,8 +1394,48 @@ function DepositoPOS({data}){
     const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+l.join("\n")],{type:"text/csv"}));a.download="deposito_pos_"+desde+"_"+hasta+".csv";a.click();
   };
   const fm=(n)=>"S/ "+(+n||0).toFixed(2);
+  // ── Control de depósitos: lo recibido en el banco por cada fecha de venta
+  const recibidos=data.depositosPos||[];
+  const recDe=(f)=>recibidos.filter(r=>r.fecha===f).reduce((a,r)=>a+(+r.monto||0),0);
+  const filasC=filas.map(d=>{const rec=recDe(d.fecha);const pend=Math.max(0,Math.round((d.neto-rec)*100)/100);return{...d,rec,pend,estado:pend<=0.01?"completo":rec>0?"parcial":"pendiente"};});
+  const totRec=filasC.reduce((a,d)=>a+Math.min(d.rec,d.neto),0);
+  const totPend=filasC.reduce((a,d)=>a+d.pend,0);
+  const nPend=filasC.filter(d=>d.estado!=="completo").length;
+  const verFilas=soloPend?filasC.filter(d=>d.estado!=="completo"):filasC;
+  const abrirDlg=(d)=>setDlg({fecha:d.fecha,esperado:d.neto,rec:d.rec,pend:d.pend,monto:d.pend.toFixed(2),fechaRec:hoy,comentario:""});
+  const guardarDep=async(completo)=>{
+    const monto=completo?dlg.pend:+dlg.monto;
+    if(!(monto>0)){alert("Pon el monto que llegó.");return;}
+    if(monto>dlg.pend+0.01&&!window.confirm("El monto ("+fm(monto)+") es mayor que lo pendiente ("+fm(dlg.pend)+"). ¿Registrarlo igual?"))return;
+    const id=uid();
+    await save("depositosPos",id,{id,fecha:dlg.fecha,monto:Math.round(monto*100)/100,fechaRecibido:dlg.fechaRec||hoy,comentario:(dlg.comentario||"").trim()+(completo&&!dlg.comentario?"Llegó completo":""),usuarioNombre:sesionUsuario?.nombre||""});
+    notificar(completo||monto>=dlg.pend-0.01?"Depósito confirmado":"Depósito parcial registrado: quedan "+fm(Math.max(0,dlg.pend-monto))+" pendientes");
+    setDlg(null);
+  };
   return(
     <div>
+      {dlg&&<div className="modal-overlay"><div className="modal" style={{maxWidth:460}}>
+        <ModalHeader titulo={"Depósito de las ventas del "+fechaDMY(dlg.fecha)} onClose={()=>setDlg(null)}/>
+        <div style={{fontSize:13,lineHeight:1.7,marginBottom:10}}>
+          Debía llegar: <strong>{fm(dlg.esperado)}</strong> · Ya registrado: <strong>{fm(dlg.rec)}</strong> · Pendiente: <strong style={{color:"var(--amber)"}}>{fm(dlg.pend)}</strong>
+        </div>
+        {nb[dlg.fecha]&&<div style={{fontSize:12,marginBottom:10,padding:"8px 10px",background:"rgba(59,130,246,.08)",borderRadius:8}}>Según el reporte de Niubiz, depositaron <strong>{fm(nb[dlg.fecha].dep)}</strong> por esas ventas. <button className="btn btn-secondary btn-sm" style={{marginLeft:6}} onClick={()=>setDlg({...dlg,monto:Math.max(0,Math.min(dlg.pend,nb[dlg.fecha].dep-dlg.rec)).toFixed(2)})}>Usar este monto</button></div>}
+        <div className="form-row">
+          <div className="form-group"><label>Monto que llegó (S/)</label><input type="number" step="0.01" min="0" value={dlg.monto} onChange={e=>setDlg({...dlg,monto:e.target.value})}/></div>
+          <div className="form-group"><label>Fecha en que llegó</label><input type="date" value={dlg.fechaRec} max={hoy} onChange={e=>setDlg({...dlg,fechaRec:e.target.value})}/></div>
+        </div>
+        <div className="form-group"><label>Comentario</label><input value={dlg.comentario} onChange={e=>setDlg({...dlg,comentario:e.target.value})} placeholder="Ej.: faltó una operación, llegó con retraso…"/></div>
+        {+dlg.monto>0&&+dlg.monto<dlg.pend-0.01&&<div style={{fontSize:12,color:"var(--amber)",marginBottom:8}}>Quedarán pendientes <strong>{fm(dlg.pend-(+dlg.monto))}</strong>.</div>}
+        {recibidos.filter(r=>r.fecha===dlg.fecha).length>0&&<div style={{fontSize:11,color:"var(--muted)",marginBottom:10}}>
+          <div style={{fontWeight:700,marginBottom:4}}>Depósitos ya registrados</div>
+          {recibidos.filter(r=>r.fecha===dlg.fecha).map(r=><div key={r.id} style={{display:"flex",justifyContent:"space-between",gap:8,padding:"3px 0"}}><span>{fechaDMY(r.fechaRecibido)} · {fm(r.monto)}{r.comentario?" · "+r.comentario:""}{r.usuarioNombre?" · "+r.usuarioNombre:""}</span><button className="btn btn-danger btn-sm" onClick={()=>{if(window.confirm("¿Quitar este registro?")){del("depositosPos",r.id);setDlg(null);}}}><Icon name="trash" size={11}/></button></div>)}
+        </div>}
+        <div style={{display:"flex",gap:8,justifyContent:"flex-end",flexWrap:"wrap"}}>
+          <button className="btn btn-secondary" onClick={()=>setDlg(null)}>Cancelar</button>
+          <button className="btn btn-secondary" onClick={()=>guardarDep(false)}>Guardar monto recibido</button>
+          {dlg.pend>0.01&&<button className="btn btn-primary" onClick={()=>guardarDep(true)}>✓ Llegó completo ({fm(dlg.pend)})</button>}
+        </div>
+      </div></div>}
       {maqsPOS.length===0&&<div className="alert-box">Ninguna máquina está marcada "Con POS". Edita la máquina en Operaciones → Máquinas y define la comisión.</div>}
       <div className="filtro-bar" style={{flexWrap:"wrap",gap:8}}>
         <span className="filtro-label">Del</span><input type="date" value={desde} max={hasta} onChange={e=>setDesde(e.target.value)}/>
@@ -1389,18 +1445,18 @@ function DepositoPOS({data}){
       </div>
       {error&&<div className="alert-box">{error}</div>}
       <div className="cards">
-        {[["Ventas tarjeta + QR",fm(tot.bruto),"amber",tot.n+" operaciones"],["Comisión POS",fm(tot.comision),"red","descontada"],["Debe depositar el POS",fm(tot.neto),"green","neto del período"],["Efectivo (no va al POS)",fm(efectivo),"blue","sin comisión"]].map(([l,v,c,sb])=>(
+        {[["Ventas tarjeta + QR",fm(tot.bruto),"amber",tot.n+" operaciones"],["Comisión POS",fm(tot.comision),"red","descontada"],["Debe depositar el POS",fm(tot.neto),"green","neto del período"],["Efectivo (no va al POS)",fm(efectivo),"blue","sin comisión"],["Ya recibido",fm(totRec),"green","confirmado en tu cuenta"],["Pendiente de recibir",fm(totPend),totPend>0.01?"amber":"green",nPend+" día(s) por confirmar"]].map(([l,v,c,sb])=>(
           <div key={l} className="card"><div className="card-label">{l}</div><div className={`card-value ${c}`}>{v}</div><div className="card-sub">{sb}</div></div>
         ))}
       </div>
       <div className="section" style={{marginBottom:12}}>
-        <div className="section-header"><h3>Depósito diario esperado</h3>{cargando&&<span style={{fontSize:11,color:"var(--muted)"}}>⏳ Cargando...</span>}</div>
+        <div className="section-header"><h3>Depósito diario esperado</h3>{cargando&&<span style={{fontSize:11,color:"var(--muted)"}}>⏳ Cargando...</span>}<label style={{fontSize:12,display:"flex",gap:6,alignItems:"center"}}><input type="checkbox" checked={soloPend} onChange={e=>setSoloPend(e.target.checked)}/> Solo pendientes</label></div>
         <div className="table-wrap"><table>
-          <thead><tr><th>Fecha</th><th>Operaciones</th><th>Tarjeta</th><th>QR</th><th>Total</th><th>Comisión</th><th>A depositar</th></tr></thead>
+          <thead><tr><th>Fecha</th><th>Operaciones</th><th>Tarjeta</th><th>QR</th><th>Total</th><th>Comisión</th><th>A depositar</th><th title="Lo que dice el reporte de Niubiz que depositó">Según Niubiz</th><th>Recibido</th><th>Pendiente</th><th>Estado</th></tr></thead>
           <tbody>
-            {filas.length===0?<tr><td colSpan={7} style={{textAlign:"center",color:"var(--muted)",padding:20}}>Sin ventas con tarjeta o QR en el período</td></tr>
-            :filas.map(d=>(<tr key={d.fecha}><td>{d.fecha}</td><td>{d.n}</td><td>{fm(d.tarjeta)}</td><td>{fm(d.qr)}</td><td>{fm(d.bruto)}</td><td style={{color:"var(--red)"}}>-{fm(d.comision)}</td><td><strong style={{color:"var(--green)"}}>{fm(d.neto)}</strong></td></tr>))}
-            {filas.length>0&&<tr style={{fontWeight:800}}><td>Total</td><td>{tot.n}</td><td>{fm(tot.tarjeta)}</td><td>{fm(tot.qr)}</td><td>{fm(tot.bruto)}</td><td style={{color:"var(--red)"}}>-{fm(tot.comision)}</td><td style={{color:"var(--green)"}}>{fm(tot.neto)}</td></tr>}
+            {filas.length===0?<tr><td colSpan={11} style={{textAlign:"center",color:"var(--muted)",padding:20}}>{soloPend?"No hay depósitos pendientes 🎉":"Sin ventas con tarjeta o QR en el período"}</td></tr>
+            :verFilas.map(d=>(<tr key={d.fecha}><td>{d.fecha}</td><td>{d.n}</td><td>{fm(d.tarjeta)}</td><td>{fm(d.qr)}</td><td>{fm(d.bruto)}</td><td style={{color:"var(--red)"}}>-{fm(d.comision)}</td><td><strong style={{color:"var(--green)"}}>{fm(d.neto)}</strong></td><td>{(()=>{const x=nb[d.fecha];if(!x)return <span style={{color:"var(--muted)"}} title="Sube el reporte de Niubiz de esas fechas">—</span>;const df=Math.round((x.dep-d.neto)*100)/100;return <span title={"Niubiz: "+x.n+" operaciones, importe "+fm(x.imp)}>{fm(x.dep)} <span style={{fontSize:10,fontWeight:700,color:Math.abs(df)<=1?"var(--green)":"var(--red)"}}>{Math.abs(df)<=1?"✓":(df>0?"+":"")+fm(df)}</span></span>;})()}</td><td>{d.rec>0?fm(d.rec):"—"}</td><td style={{color:d.pend>0.01?"var(--amber)":"var(--muted)",fontWeight:d.pend>0.01?700:400}}>{d.pend>0.01?fm(d.pend):"—"}</td><td style={{whiteSpace:"nowrap"}}>{d.estado==="completo"?<span className="badge green" style={{cursor:"pointer"}} onClick={()=>abrirDlg(d)} title="Ver o corregir los registros">✓ Completo</span>:<button className="btn btn-primary btn-sm" onClick={()=>abrirDlg(d)}>{d.estado==="parcial"?"Parcial · registrar resto":"☐ Confirmar"}</button>}</td></tr>))}
+            {filas.length>0&&<tr style={{fontWeight:800}}><td>Total</td><td>{tot.n}</td><td>{fm(tot.tarjeta)}</td><td>{fm(tot.qr)}</td><td>{fm(tot.bruto)}</td><td style={{color:"var(--red)"}}>-{fm(tot.comision)}</td><td style={{color:"var(--green)"}}>{fm(tot.neto)}</td><td></td><td>{fm(totRec)}</td><td style={{color:totPend>0.01?"var(--amber)":"var(--muted)"}}>{totPend>0.01?fm(totPend):"—"}</td><td></td></tr>}
           </tbody>
         </table></div>
       </div>
@@ -1450,7 +1506,7 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
     .map(c=>({id:"cob-"+c.id,fecha:c.fecha,maquinaId:c.maquinaId,productoId:null,cantidad:0,ingreso:+c.monto||0,origen:"cobranza"}));
   const ventasMes=[...ventasReales,...ventasCob];
   const estimadaCob=new Set(ventasCob.map(v=>v.maquinaId));
-  const gastosMes=data.gastos.filter(g=>g.fecha?.startsWith(mes));
+  const gastosMes=data.gastos.filter(g=>gastoOperativo(g)&&g.fecha?.startsWith(mes));
   const devMesR=(data.devolucionesClientes||[]).filter(d=>d.fecha?.startsWith(mes));
   const rg=ratioGlobalCosto(data);
   const [movRep,setMovRep]=useState([]);
@@ -1571,40 +1627,101 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
 }
 
 // ─── GASTOS con edición ───────────────────────────────────────────────────────
-function GastosAdicionales({data,save,del}){
+const CAT_SALIDAS=["Proveedor (mercadería)","Combustible y transporte","Sueldos","Alquiler de locales","POS, SIM y telemetría","Servicios (luz, internet…)","Repuestos y mantenimiento","Impuestos y tributos","Comisiones y bancos","Otros"];
+const CAT_NO_OP=new Set(["Proveedor (mercadería)","Sueldos","Alquiler de locales","POS, SIM y telemetría"]); // ya se cuentan por otro lado en Dashboard y Rentabilidad
+const gastoOperativo=(g)=>!CAT_NO_OP.has(g.categoria);
+const MEDIOS_SALIDA=["Efectivo","Transferencia","Yape","Plin","Tarjeta","Otro"];
+function GastosAdicionales({data,save,del,sesionUsuario=null}){
   const [modal,setModal]=useState(false);
   const [editando,setEditando]=useState(null);
   const [confirmDel,setConfirmDel]=useState(null);
-  const EF={descripcion:"",maquinaId:"",monto:"",fecha:today()};
+  const EF={fecha:today(),categoria:CAT_SALIDAS[0],proveedorId:"",descripcion:"",monto:"",medio:"Efectivo",maquinaId:"",comentario:""};
   const [form,setForm]=useState(EF);
   const [mes,setMes]=useState(mesActual());
+  const [catF,setCatF]=useState("todas");
+  const [provF,setProvF]=useState("todos");
   const maqActivas=data.maquinas.filter(m=>m.activa);
+  const prov=data.proveedores||[];
+  const esProv=form.categoria===CAT_SALIDAS[0];
   const abrirNuevo=()=>{setForm(EF);setEditando(null);setModal(true);};
-  const abrirEditar=(g)=>{setForm({descripcion:g.descripcion,maquinaId:g.maquinaId||"",monto:String(g.monto),fecha:g.fecha});setEditando(g);setModal(true);};
-  const doSave=()=>{
-    if(!form.descripcion||!form.monto)return;
-    if(editando)save("gastos",editando.id,{...editando,descripcion:form.descripcion,maquinaId:form.maquinaId||null,monto:+form.monto,fecha:form.fecha});
-    else{const id=uid();save("gastos",id,{id,descripcion:form.descripcion,maquinaId:form.maquinaId||null,monto:+form.monto,fecha:form.fecha});}
+  const abrirEditar=(g)=>{setForm({fecha:g.fecha,categoria:g.categoria||"Otros",proveedorId:g.proveedorId||"",descripcion:g.descripcion||"",monto:String(g.monto),medio:g.medio||"Efectivo",maquinaId:g.maquinaId||"",comentario:g.comentario||""});setEditando(g);setModal(true);};
+  const doSave=async()=>{
+    const p=prov.find(x=>x.id===form.proveedorId);
+    if(!(+form.monto>0)){alert("Pon el monto.");return;}
+    if(!form.fecha){alert("Pon la fecha.");return;}
+    if(esProv&&!p){alert("Elige el proveedor al que le pagaste.");return;}
+    if(!esProv&&!form.descripcion.trim()){alert("Pon una descripción (por ejemplo: gasolina de la ruta).");return;}
+    const fila={descripcion:esProv?(form.descripcion.trim()||"Pago a "+p.nombre):form.descripcion.trim(),maquinaId:(esProv||!form.maquinaId)?null:form.maquinaId,monto:Math.round(+form.monto*100)/100,fecha:form.fecha,categoria:form.categoria,proveedorId:esProv?p.id:null,proveedorNombre:esProv?p.nombre:null,medio:form.medio,comentario:form.comentario.trim(),usuarioNombre:editando?(editando.usuarioNombre||sesionUsuario?.nombre||""):(sesionUsuario?.nombre||"")};
+    if(editando)await save("gastos",editando.id,{...editando,...fila});
+    else{const id=uid();await save("gastos",id,{id,...fila});}
     setModal(false);setForm(EF);setEditando(null);
   };
-  const gastosMes=data.gastos.filter(g=>g.fecha?.startsWith(mes));
-  const totalMes=gastosMes.reduce((s,g)=>s+(g.monto||0),0);
+  const delMes=data.gastos.filter(g=>g.fecha?.startsWith(mes));
+  const lista=delMes.filter(g=>(catF==="todas"||(g.categoria||"Otros")===catF)&&(provF==="todos"||g.proveedorId===provF)).sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));
+  const totalMes=delMes.reduce((s,g)=>s+(+g.monto||0),0);
+  const totalEf=delMes.filter(g=>(g.medio||"Efectivo")==="Efectivo").reduce((s,g)=>s+(+g.monto||0),0);
+  const porCat={};delMes.forEach(g=>{const c=g.categoria||"Otros";porCat[c]=porCat[c]||{n:0,m:0};porCat[c].n++;porCat[c].m+=+g.monto||0;});
+  const catsOrd=Object.entries(porCat).sort((a,b)=>b[1].m-a[1].m);
+  // Por proveedor: lo comprado (lotes registrados) frente a lo pagado
+  const resProv=prov.map(p=>{
+    const comprado=(data.lotes||[]).filter(l=>l.proveedorId===p.id&&!l.inicial).reduce((a,l)=>a+(+l.cantidadInicial||0)*(+l.costoUnitario||0),0);
+    const pagosP=data.gastos.filter(g=>g.proveedorId===p.id);
+    const pagado=pagosP.reduce((a,g)=>a+(+g.monto||0),0)+(data.pagosProveedor||[]).filter(g=>g.proveedorId===p.id).reduce((a,g)=>a+(+g.monto||0),0);
+    const esteMes=pagosP.filter(g=>g.fecha?.startsWith(mes)).reduce((a,g)=>a+(+g.monto||0),0);
+    return{p,comprado,pagado,esteMes,saldo:comprado-pagado};
+  }).filter(r=>r.comprado>0||r.pagado>0).sort((a,b)=>b.pagado-a.pagado);
+  const exportar=()=>descargarCSV("salidas_"+mes+".csv",[["Fecha","Categoría","Proveedor / descripción","Máquina","Medio","Monto","Comentario","Registró"],...[...lista].reverse().map(g=>[g.fecha,g.categoria||"Otros",g.proveedorNombre||g.descripcion,(data.maquinas.find(m=>m.id===g.maquinaId)||{}).nombre||"General",g.medio||"Efectivo",(+g.monto).toFixed(2),g.comentario||"",g.usuarioNombre||""])]);
   return(
     <div>
       <MesNav mes={mes} setMes={setMes}/>
-      <div className="cards"><div className="card"><div className="card-label">Total gastos {nombreMes(mes)}</div><div className="card-value red">{fmt(totalMes)}</div><div className="card-sub">{gastosMes.length} registros</div></div></div>
-      <div className="section">
-        <div className="section-header"><h3>Gastos adicionales — {nombreMes(mes)}</h3><button className="btn btn-primary btn-sm" onClick={abrirNuevo}><Icon name="plus" size={13}/> Agregar</button></div>
+      <div className="cards">
+        <div className="card"><div className="card-label">Salidas de {nombreMes(mes)}</div><div className="card-value red">{fmt(totalMes)}</div><div className="card-sub">{delMes.length} registros</div></div>
+        <div className="card"><div className="card-label">Pagado en efectivo</div><div className="card-value amber">{fmt(totalEf)}</div><div className="card-sub">salió de la caja</div></div>
+        <div className="card"><div className="card-label">Por banco, Yape u otro</div><div className="card-value">{fmt(totalMes-totalEf)}</div></div>
+      </div>
+      {catsOrd.length>0&&<div className="section">
+        <div className="section-header"><h3>En qué se fue la plata — {nombreMes(mes)}</h3></div>
         <div className="table-wrap"><table>
-          <thead><tr><th>Fecha</th><th>Descripción</th><th>Máquina</th><th>Monto</th><th>Acciones</th></tr></thead>
+          <thead><tr><th>Categoría</th><th>Registros</th><th>Monto</th><th>%</th></tr></thead>
+          <tbody>{catsOrd.map(([c,v])=><tr key={c} style={{cursor:"pointer"}} onClick={()=>setCatF(catF===c?"todas":c)}><td><strong>{c}</strong></td><td>{v.n}</td><td style={{color:"var(--red)",fontWeight:700}}>{fmt(v.m)}</td><td>{totalMes>0?(v.m/totalMes*100).toFixed(0):0}%</td></tr>)}</tbody>
+        </table></div>
+      </div>}
+      <div className="section">
+        <div className="section-header"><h3>Presupuesto del mes — {nombreMes(mes)}</h3></div>
+        <div style={{fontSize:12,color:"var(--muted)",marginBottom:8}}>Pon cuánto piensas gastar al mes en cada categoría (se repite todos los meses). Se pone naranja desde el 80% y rojo al pasarte.</div>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Categoría</th><th>Presupuesto (S/ al mes)</th><th>Gastado</th><th>Avance</th></tr></thead>
+          <tbody>{CAT_SALIDAS.map((c,ci)=>{
+            const pr=(data.presupuestos||[]).find(p=>p.categoria===c);const bud=+(pr?.monto)||0;const gas=(porCat[c]||{m:0}).m;const pc=bud>0?gas/bud*100:0;
+            const col=pc>100?"var(--red)":pc>=80?"#f97316":"var(--green)";
+            return(<tr key={c}><td><strong>{c}</strong></td>
+              <td><input type="number" step="1" min="0" key={c+bud} defaultValue={bud||""} placeholder="Sin límite" style={{width:110}} onBlur={e=>{const v=+e.target.value||0;if(v!==bud)save("presupuestos","pres-"+ci,{id:"pres-"+ci,categoria:c,monto:v});}}/></td>
+              <td>{fmt(gas)}</td>
+              <td>{bud>0?<div style={{display:"flex",alignItems:"center",gap:8}}><div style={{flex:1,minWidth:80,height:8,background:"rgba(0,0,0,.08)",borderRadius:4,overflow:"hidden"}}><div style={{width:Math.min(100,pc)+"%",height:"100%",background:col}}/></div><span style={{fontSize:11,fontWeight:700,color:col,minWidth:44}}>{pc.toFixed(0)}%</span></div>:<span style={{color:"var(--muted)",fontSize:11}}>—</span>}</td></tr>);
+          })}</tbody>
+        </table></div>
+      </div>
+      <div className="section">
+        <div className="section-header"><h3>Salidas de efectivo — {nombreMes(mes)}</h3>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+            <select value={catF} onChange={e=>setCatF(e.target.value)}><option value="todas">Todas las categorías</option>{CAT_SALIDAS.map(c=><option key={c} value={c}>{c}</option>)}</select>
+            <select value={provF} onChange={e=>setProvF(e.target.value)}><option value="todos">Todos los proveedores</option>{prov.map(p=><option key={p.id} value={p.id}>{p.nombre}</option>)}</select>
+            <button className="btn btn-secondary btn-sm" onClick={exportar} disabled={!lista.length}>⬇ Excel (CSV)</button>
+            <button className="btn btn-primary btn-sm" onClick={abrirNuevo}><Icon name="plus" size={13}/> Registrar salida</button>
+          </div>
+        </div>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Fecha</th><th>Categoría</th><th>A quién / detalle</th><th>Máquina</th><th>Medio</th><th>Monto</th><th>Acciones</th></tr></thead>
           <tbody>
-            {gastosMes.length===0?<tr><td colSpan={5} style={{textAlign:"center",color:"var(--muted)",padding:20}}>Sin gastos en {nombreMes(mes)}</td></tr>
-            :[...gastosMes].reverse().map(g=>{
+            {lista.length===0?<tr><td colSpan={7} style={{textAlign:"center",color:"var(--muted)",padding:20}}>Sin salidas registradas con este filtro en {nombreMes(mes)}</td></tr>
+            :lista.map(g=>{
               const maq=data.maquinas.find(m=>m.id===g.maquinaId);
               return(<tr key={g.id}>
-                <td style={{color:"var(--muted)"}}>{g.fecha}</td>
-                <td><strong>{g.descripcion}</strong></td>
+                <td style={{color:"var(--muted)"}}>{fechaDMY(g.fecha)}</td>
+                <td><span className="badge amber">{g.categoria||"Otros"}</span></td>
+                <td><strong>{g.proveedorNombre||g.descripcion}</strong>{g.proveedorNombre&&g.descripcion&&g.descripcion!=="Pago a "+g.proveedorNombre?<div style={{fontSize:11,color:"var(--muted)"}}>{g.descripcion}</div>:null}{g.comentario&&<div style={{fontSize:11,color:"var(--muted)"}}>💬 {g.comentario}</div>}{g.usuarioNombre&&<div style={{fontSize:10,color:"var(--muted)"}}>registró {g.usuarioNombre}</div>}</td>
                 <td style={{color:"var(--muted)"}}>{maq?maq.nombre:"General"}</td>
+                <td style={{color:"var(--muted)"}}>{g.medio||"Efectivo"}</td>
                 <td style={{color:"var(--red)",fontWeight:700}}>{fmt(g.monto)}</td>
                 <td><div style={{display:"flex",gap:5}}>
                   <button className="btn btn-secondary btn-sm" onClick={()=>abrirEditar(g)}><Icon name="edit" size={12}/></button>
@@ -1615,23 +1732,37 @@ function GastosAdicionales({data,save,del}){
           </tbody>
         </table></div>
       </div>
+      {resProv.length>0&&<div className="section">
+        <div className="section-header"><h3>Por proveedor (acumulado)</h3></div>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Proveedor</th><th>Comprado (lotes)</th><th>Pagado</th><th>Pagado en {nombreMes(mes)}</th><th>Saldo por pagar</th></tr></thead>
+          <tbody>{resProv.map(r=><tr key={r.p.id}><td><strong>{r.p.nombre}</strong></td><td>{fmt(r.comprado)}</td><td>{fmt(r.pagado)}</td><td>{r.esteMes>0?fmt(r.esteMes):"—"}</td><td style={{fontWeight:700,color:r.saldo>0.5?"var(--amber)":r.saldo<-0.5?"var(--blue)":"var(--muted)"}}>{r.saldo>0.5?fmt(r.saldo):r.saldo<-0.5?"A favor "+fmt(-r.saldo):"—"}</td></tr>)}</tbody>
+        </table></div>
+        <div style={{fontSize:11,color:"var(--muted)",marginTop:8}}>«Comprado» suma los lotes registrados (sin el stock inicial). Si pagaste algo antes de usar el sistema, el saldo no lo sabe: regístralo como pago para que cuadre.</div>
+      </div>}
       {modal&&<div className="modal-overlay"><div className="modal">
-        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4}}><h3 style={{margin:0}}>{editando?"Editar gasto":"Agregar gasto adicional"}</h3><CloseBtn onClick={()=>{setModal(false);setEditando(null);}}/></div>
-        {editando&&<div className="edit-banner">Editando: <strong>{editando.descripcion}</strong></div>}
-        <div className="form-group"><label>Descripción</label><input value={form.descripcion} onChange={e=>setForm({...form,descripcion:e.target.value})} placeholder="Ej: Servicio de luz, mantenimiento..."/></div>
-        <div className="form-group"><label>Máquina (opcional)</label>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4}}><h3 style={{margin:0}}>{editando?"Editar salida":"Registrar salida de dinero"}</h3><CloseBtn onClick={()=>{setModal(false);setEditando(null);}}/></div>
+        <div className="form-row">
+          <div className="form-group"><label>Fecha</label><input type="date" value={form.fecha} onChange={e=>setForm({...form,fecha:e.target.value})}/></div>
+          <div className="form-group"><label>Categoría</label><select value={form.categoria} onChange={e=>setForm({...form,categoria:e.target.value})}>{CAT_SALIDAS.map(c=><option key={c} value={c}>{c}</option>)}</select></div>
+        </div>
+        {esProv&&<div className="form-group"><label>Proveedor</label><select value={form.proveedorId} onChange={e=>setForm({...form,proveedorId:e.target.value})}><option value="">Elige el proveedor…</option>{prov.map(p=><option key={p.id} value={p.id}>{p.nombre}</option>)}</select></div>}
+        <div className="form-group"><label>{esProv?"Detalle (opcional)":"Descripción"}</label><input value={form.descripcion} onChange={e=>setForm({...form,descripcion:e.target.value})} placeholder={esProv?"Ej.: abono factura 123":"Ej.: gasolina de la ruta, recibo de luz…"}/></div>
+        <div className="form-row">
+          <div className="form-group"><label>Monto (S/)</label><input type="number" step="0.01" min="0" value={form.monto} onChange={e=>setForm({...form,monto:e.target.value})}/></div>
+          <div className="form-group"><label>Cómo pagaste</label><select value={form.medio} onChange={e=>setForm({...form,medio:e.target.value})}>{MEDIOS_SALIDA.map(c=><option key={c} value={c}>{c}</option>)}</select></div>
+        </div>
+        {!esProv&&<div className="form-group"><label>Máquina (opcional)</label>
           <select value={form.maquinaId} onChange={e=>setForm({...form,maquinaId:e.target.value})}>
             <option value="">General (todas las máquinas)</option>
             {maqActivas.map(m=><option key={m.id} value={m.id}>{m.nombre} — {m.ubicacion}</option>)}
           </select>
-        </div>
-        <div className="form-row">
-          <div className="form-group"><label>Monto (S/)</label><input type="number" step="0.01" value={form.monto} onChange={e=>setForm({...form,monto:e.target.value})}/></div>
-          <div className="form-group"><label>Fecha</label><input type="date" value={form.fecha} onChange={e=>setForm({...form,fecha:e.target.value})}/></div>
-        </div>
+        </div>}
+        <div className="form-group"><label>Comentario (opcional)</label><input value={form.comentario} onChange={e=>setForm({...form,comentario:e.target.value})}/></div>
+        {CAT_NO_OP.has(form.categoria)&&<div style={{fontSize:11,color:"var(--muted)",marginBottom:8}}>ℹ️ Esta categoría no resta de la utilidad del Dashboard (ya se cuenta por otro lado), pero sí aparece en el Flujo de caja con el monto real.</div>}
         <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>{setModal(false);setEditando(null);}}>Cancelar</button><button className="btn btn-primary" onClick={doSave}>{editando?"Guardar cambios":"Guardar"}</button></div>
       </div></div>}
-      {confirmDel&&<ConfirmDelete texto={`¿Eliminar el gasto "${confirmDel.descripcion}"?`} onConfirm={()=>{del("gastos",confirmDel.id);setConfirmDel(null);}} onCancel={()=>setConfirmDel(null)}/>}
+      {confirmDel&&<ConfirmDelete texto={`¿Eliminar esta salida (${confirmDel.proveedorNombre||confirmDel.descripcion}, ${fmt(confirmDel.monto)})?`} onConfirm={()=>{del("gastos",confirmDel.id);setConfirmDel(null);}} onCancel={()=>setConfirmDel(null)}/>}
     </div>
   );
 }
@@ -1974,7 +2105,7 @@ function generarRecomendaciones(data,mes,comPOS,movRep){
     const vm=data.ventas.filter(v=>v.maquinaId===m.id&&v.fecha?.startsWith(mes));
     const ing=vm.reduce((s,v)=>s+(v.ingreso||0),0);
     const ce=costoDeVentas(data,vm,m);
-    const gm=data.gastos.filter(g=>g.maquinaId===m.id&&g.fecha?.startsWith(mes)).reduce((s,g)=>s+(g.monto||0),0);
+    const gm=data.gastos.filter(g=>gastoOperativo(g)&&g.maquinaId===m.id&&g.fecha?.startsWith(mes)).reduce((s,g)=>s+(g.monto||0),0);
     const rp=movRep.filter(r=>r.maquinaId===m.id).reduce((s,r)=>s+(r.cantidad||0)*(r.costoUnitario||0),0);
     const dvs=(data.devolucionesClientes||[]).filter(d=>d.maquinaId===m.id&&d.fecha?.startsWith(mes));
     const dv=dvs.reduce((s,d)=>s+(d.monto||0),0);
@@ -2347,6 +2478,7 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
   const [anio,setAnio]=useState(hoy.slice(0,4));
   const [abierto,setAbierto]=useState(hoy.slice(0,7));
   const [incIni,setIncIni]=useState(false);
+  const [modoC,setModoC]=useState("lotes");
   const [saldo0,setSaldo0]=useState(()=>{try{return localStorage.getItem("gamatic_saldo0")||"";}catch(_){return "";}});
   const [pago,setPago]=useState({fecha:hoy,proveedorId:"",monto:"",nota:""});
   const t=tarifaPOS(null);
@@ -2374,11 +2506,19 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
     (data.cobranzas||[]).forEach(c=>{if(!dentro(c.fecha))return;const x=sem(c.fecha);if(x)x.cob+=+c.monto||0;});
     (data.ventasCafeteras||[]).forEach(c=>{if(!dentro(c.fecha))return;const x=sem(c.fecha);if(x)x.caf+=+c.totalIngreso||0;});
     (data.lotes||[]).forEach(l=>{
-      if(l.inicial&&!incIni)return;if(credito.has(l.proveedorId))return;
+      if(modoC==="pagos")return;if(l.inicial&&!incIni)return;if(credito.has(l.proveedorId))return;
       if(!l.fechaIngreso)return;if(l.fechaIngreso>hoy){futuras++;return;}
       const x=sem(l.fechaIngreso);if(x)x.compras+=(+l.cantidadInicial||0)*((+l.costoUnitario>0?+l.costoUnitario:costoProd[l.productoId])||0);});
     (data.pagosProveedor||[]).forEach(p=>{const x=sem(p.fecha);if(x)x.pagoProv+=+p.monto||0;});
-    (data.gastos||[]).forEach(g=>{if(!dentro(g.fecha))return;const x=sem(g.fecha);if(x)x.gastos+=+g.monto||0;});
+    const realCat={}; // categorías con montos reales registrados en cada mes: reemplazan al cálculo aproximado
+    const LINEA={"Sueldos":"sue","Alquiler de locales":"alq","POS, SIM y telemetría":"pos"};
+    (data.gastos||[]).forEach(g=>{
+      if(!dentro(g.fecha))return;const x=sem(g.fecha);if(!x)return;
+      const cat=g.categoria||"Otros",monto=+g.monto||0,k=String(g.fecha).slice(0,7);
+      if(cat==="Proveedor (mercadería)"){if(modoC==="pagos"||credito.has(g.proveedorId))x.pagoProv+=monto;return;}
+      if(LINEA[cat]){x[LINEA[cat]]+=monto;(realCat[k]=realCat[k]||new Set()).add(cat);return;}
+      x.gastos+=monto;
+    });
     (data.devolucionesClientes||[]).forEach(d=>{if(!dentro(d.fecha))return;const x=sem(d.fecha);if(x)x.dev+=+d.monto||0;});
     maqs.forEach(m=>{if(!m.fechaInversion||m.fechaInversion>hoy)return;const x=sem(m.fechaInversion);if(x)x.inv+=inversionTotal(m);});
     const claves=Object.keys(M).sort();
@@ -2388,7 +2528,8 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
     while(k<=fin&&guard++<120){
       M[k]=M[k]||[nuevo(),nuevo(),nuevo(),nuevo()];
       const dim=diasMes(k);const dias=[7,7,7,dim-21];
-      M[k].forEach((x,i)=>{const p=dias[i]/dim;x.alq+=fijo.alq*p;x.pos+=fijo.pos*p;x.sue+=fijo.sue*p;});
+      const rc=realCat[k]||new Set();
+      M[k].forEach((x,i)=>{const p=dias[i]/dim;if(!rc.has("Alquiler de locales"))x.alq+=fijo.alq*p;if(!rc.has("POS, SIM y telemetría"))x.pos+=fijo.pos*p;if(!rc.has("Sueldos"))x.sue+=fijo.sue*p;});
       const y=+k.slice(0,4),mm=+k.slice(5,7);k=mm===12?(y+1)+"-01":y+"-"+String(mm+1).padStart(2,"0");
     }
     const ent=(x)=>x.ef+x.elec+x.cob+x.caf;
@@ -2401,7 +2542,7 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
       return{k,semanas,tot,ent:e,sal:sa,neto:e-sa,saldo:run};
     });
     return{meses,futuras};
-  },[data.ventasAtento,data.cobranzas,data.ventasCafeteras,data.lotes,data.pagosProveedor,data.gastos,data.devolucionesClientes,data.maquinas,data.usuarios,data.productos,data.proveedores,incIni,saldo0,hoy,t.tasa,t.fijo,t.igv]);
+  },[data.ventasAtento,data.cobranzas,data.ventasCafeteras,data.lotes,data.pagosProveedor,data.gastos,data.devolucionesClientes,data.maquinas,data.usuarios,data.productos,data.proveedores,incIni,modoC,saldo0,hoy,t.tasa,t.fijo,t.igv]);
   const anios=[...new Set([hoy.slice(0,4),...R.meses.map(m=>m.k.slice(0,4))])].sort();
   const vis=R.meses.filter(m=>m.k.startsWith(anio));
   const T=vis.reduce((a,m)=>({e:a.e+m.ent,s:a.s+m.sal}),{e:0,s:0});
@@ -2410,7 +2551,7 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
   const guardarSaldo=(v)=>{setSaldo0(v);try{localStorage.setItem("gamatic_saldo0",v);}catch(_){/* nada */}};
   const LINEAS=[
     ["Entradas",null],["ef","Ventas en efectivo"],["elec","Ventas con tarjeta, Yape y QR"],["cob","Cobranzas (máquinas sin POS)"],["caf","Cafeteras"],
-    ["Salidas",null],["compras","Compras de mercadería"],["pagoProv","Pagos a proveedores (a crédito)"],["comi","Comisión del POS (estimada)"],["pos","Alquiler de POS y SIM"],["alq","Alquiler de los lugares"],["sue","Sueldos"],["gastos","Gastos adicionales"],["dev","Devoluciones a clientes"],["inv","Inversión (máquinas, POS, telemetría)"],
+    ["Salidas",null],["compras","Compras de mercadería"],["pagoProv","Pagos a proveedores"],["comi","Comisión del POS (estimada)"],["pos","Alquiler de POS y SIM"],["alq","Alquiler de los lugares"],["sue","Sueldos"],["gastos","Otras salidas (combustible, servicios…)"],["dev","Devoluciones a clientes"],["inv","Inversión (máquinas, POS, telemetría)"],
   ];
   const registrarPago=async()=>{
     const p=prov.find(x=>x.id===pago.proveedorId);
@@ -2429,6 +2570,7 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
         <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"center"}}>
           <select value={anio} onChange={e=>setAnio(e.target.value)}>{anios.map(a=><option key={a} value={a}>{a}</option>)}</select>
           <label style={{fontSize:12}}>Saldo inicial de caja S/ <input type="number" value={saldo0} onChange={e=>guardarSaldo(e.target.value)} style={{width:100}} placeholder="0"/></label>
+          <label style={{fontSize:12}}>Mercadería sale según <select value={modoC} onChange={e=>setModoC(e.target.value)}><option value="lotes">lotes registrados</option><option value="pagos">pagos que registré</option></select></label>
           <label style={{fontSize:12,display:"flex",gap:6,alignItems:"center"}}><input type="checkbox" checked={incIni} onChange={e=>setIncIni(e.target.checked)}/> Contar el stock inicial como compra</label>
         </div>
       </div>
@@ -2476,18 +2618,142 @@ function FlujoCaja({data,save,del,sesionUsuario=null}){
         </div>
       </div>
       <div className="section">
-        <div className="section-header"><h3>Pagos a proveedores</h3></div>
-        <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"flex-end",marginBottom:12}}>
-          <div className="form-group" style={{marginBottom:0}}><label>Fecha</label><input type="date" value={pago.fecha} max={hoy} onChange={e=>setPago({...pago,fecha:e.target.value})}/></div>
-          <div className="form-group" style={{marginBottom:0}}><label>Proveedor</label><select value={pago.proveedorId} onChange={e=>setPago({...pago,proveedorId:e.target.value})}><option value="">Elige…</option>{[...prov].sort((a,b)=>(b.credito?1:0)-(a.credito?1:0)).map(p=><option key={p.id} value={p.id}>{p.nombre}{p.credito?" (crédito)":""}</option>)}</select></div>
-          <div className="form-group" style={{marginBottom:0}}><label>Monto (S/)</label><input type="number" step="0.01" min="0" value={pago.monto} onChange={e=>setPago({...pago,monto:e.target.value})} style={{width:110}}/></div>
-          <div className="form-group" style={{marginBottom:0}}><label>Nota</label><input value={pago.nota} onChange={e=>setPago({...pago,nota:e.target.value})} placeholder="Ej.: abono a cuenta"/></div>
-          <button className="btn btn-primary" onClick={registrarPago}>Registrar pago</button>
-        </div>
-        {pagosOrd.length>0&&<div className="table-wrap"><table>
-          <thead><tr><th>Fecha</th><th>Proveedor</th><th>Monto</th><th>Nota</th><th></th></tr></thead>
-          <tbody>{pagosOrd.map(p=><tr key={p.id}><td>{fechaDMY(p.fecha)}</td><td>{p.proveedorNombre}</td><td>{fmt(p.monto)}</td><td style={{fontSize:11,color:"var(--muted)"}}>{p.nota}</td><td><button className="btn btn-danger btn-sm" onClick={()=>{if(window.confirm("¿Eliminar este pago?"))del("pagosProveedor",p.id);}}><Icon name="trash" size={12}/></button></td></tr>)}</tbody>
-        </table></div>}
+        <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.7}}>💸 Los pagos a proveedores, sueldos, alquileres, combustible y demás salidas se registran en <strong>Ventas y cobros → Salidas de efectivo</strong>. Cuando registras sueldos, alquileres o POS/SIM reales de un mes, el flujo usa esos montos en lugar del cálculo aproximado.</div>
+      </div>
+    </div>
+  );
+}
+function AlertasControl({data}){
+  const hoy=ahoraLocal().fecha;
+  const t=tarifaPOS(null);
+  const mas=(f,n)=>sumarDias(f,n);
+  const A=[];
+  const fm=(n)=>"S/ "+(+n||0).toFixed(2);
+  const maqs=data.maquinas||[];
+  // 1. Depósitos del POS por confirmar
+  const posIds=new Set(maqs.filter(m=>m.conPos).map(m=>m.id));
+  const dias={};
+  (data.ventasAtento||[]).forEach(v=>{if(!posIds.has(v.maquinaId)||!v.fecha||v.fecha>hoy)return;
+    const ye=+v.ingresoYape||0,tj=+v.ingresoTarjeta||0;const x=(dias[v.fecha]=dias[v.fecha]||0);
+    dias[v.fecha]=x+(ye+tj)-((ye+tj)*t.tasa/100+((+v.pagoYape||0)+(+v.pagoTarjeta||0))*t.fijo)*(1+t.igv/100);});
+  const recib=(f)=>(data.depositosPos||[]).filter(r=>r.fecha===f).reduce((a,r)=>a+(+r.monto||0),0);
+  const regs=(data.depositosPos||[]).map(r=>r.fecha).sort();
+  if(Object.keys(dias).length){
+    if(!regs.length){
+      const fs=Object.keys(dias).sort();const tot=fs.reduce((a,f)=>a+dias[f],0);
+      A.push({n:1,t:"Depósitos de Niubiz sin confirmar",d:"Aún no confirmaste ningún depósito. Según tus ventas, el POS debió depositarte unos "+fm(tot)+" (desde el "+fechaDMY(fs[0])+"). Entra a POS → Depósito POS y confirma lo que ya llegó."});
+    }else{
+      const venc=Object.keys(dias).filter(f=>f>=regs[0]&&f<=mas(hoy,-3)&&dias[f]-recib(f)>1).sort();
+      if(venc.length)A.push({n:1,t:"Depósitos de Niubiz pendientes de más de 3 días",d:venc.length+" día(s) sin confirmar completo, el más antiguo del "+fechaDMY(venc[0])+". Falta confirmar unos "+fm(venc.reduce((a,f)=>a+dias[f]-recib(f),0))+"."});
+    }
+  }
+  // 2. Productos a pérdida
+  const perd=(data.productos||[]).filter(p=>+p.costo>0&&+p.precioVenta>0&&+p.precioVenta<+p.costo);
+  if(perd.length)A.push({n:1,t:perd.length+" producto(s) se venden a pérdida",d:perd.slice(0,6).map(p=>p.nombre+" (costo "+fm(p.costo)+", venta "+fm(p.precioVenta)+")").join(" · ")+(perd.length>6?" …":"")});
+  // 3. Máquinas sin ventas
+  const ult={};(data.ventasAtento||[]).forEach(v=>{if(!ult[v.maquinaId]||v.fecha>ult[v.maquinaId])ult[v.maquinaId]=v.fecha;});
+  const sinVenta=maqs.filter(m=>m.conPos&&ult[m.id]&&ult[m.id]<mas(hoy,-2));
+  if(sinVenta.length)A.push({n:2,t:sinVenta.length+" máquina(s) sin ventas importadas hace 3 días o más",d:sinVenta.map(m=>m.nombre+" (última: "+fechaDMY(ult[m.id])+")").join(" · ")+". Puede ser que falte importar el reporte de Atento o que la máquina esté parada."});
+  // 4. Vencimientos
+  const venc30=(data.lotes||[]).filter(l=>(+l.cantidadActual||0)>0&&l.fechaVencimiento&&l.fechaVencimiento<=mas(hoy,30));
+  if(venc30.length){const ya=venc30.filter(l=>l.fechaVencimiento<hoy);A.push({n:ya.length?1:2,t:venc30.length+" lote(s) vencidos o por vencer en 30 días",d:(ya.length?ya.length+" ya vencido(s). ":"")+venc30.reduce((a,l)=>a+(+l.cantidadActual||0),0)+" unidades en total. Revisa Productos y stock → Lotes."});}
+  // 5. Saldo con proveedores a crédito
+  const deudas=(data.proveedores||[]).filter(p=>p.credito).map(p=>{
+    const comp=(data.lotes||[]).filter(l=>l.proveedorId===p.id&&!l.inicial).reduce((a,l)=>a+(+l.cantidadInicial||0)*(+l.costoUnitario||0),0);
+    const pag=(data.gastos||[]).filter(g=>g.proveedorId===p.id).reduce((a,g)=>a+(+g.monto||0),0)+(data.pagosProveedor||[]).filter(g=>g.proveedorId===p.id).reduce((a,g)=>a+(+g.monto||0),0);
+    return{p,saldo:comp-pag};}).filter(x=>x.saldo>50);
+  if(deudas.length)A.push({n:2,t:"Saldo por pagar a proveedores a crédito",d:deudas.map(x=>x.p.nombre+": "+fm(x.saldo)).join(" · ")});
+  // 6. Faltantes de efectivo en cobranzas (últimos 30 días)
+  let falt=0,nF=0;
+  (data.cobranzas||[]).filter(c=>c.fecha>=mas(hoy,-30)).forEach(c=>{
+    const prev=(data.cobranzas||[]).filter(x=>x.maquinaId===c.maquinaId&&x.id!==c.id&&x.fecha<c.fecha).map(x=>x.fecha).sort();if(!prev.length)return;
+    const fl=(data.ventasAtento||[]).filter(v=>v.maquinaId===c.maquinaId);if(!fl.length)return;
+    const e=fl.filter(v=>v.fecha>prev[prev.length-1]&&v.fecha<=c.fecha).reduce((a,v)=>a+(+v.ingresoEfectivo||0),0);
+    const d=(+c.monto||0)-e;if(d<-2){falt+=d;nF++;}});
+  if(nF)A.push({n:1,t:"Faltante de efectivo en "+nF+" recojo(s) de los últimos 30 días",d:"Se recogió "+fm(-falt)+" menos de lo que decían las ventas en efectivo de Atento. Revisa Cobranzas."});
+  // 7. Presupuesto
+  const mesK=hoy.slice(0,7);const gastoCat={};(data.gastos||[]).filter(g=>g.fecha?.startsWith(mesK)).forEach(g=>{const c=g.categoria||"Otros";gastoCat[c]=(gastoCat[c]||0)+(+g.monto||0);});
+  (data.presupuestos||[]).filter(p=>+p.monto>0).forEach(p=>{const g=gastoCat[p.categoria]||0;const pc=g/p.monto*100;
+    if(pc>100)A.push({n:1,t:"Te pasaste del presupuesto de «"+p.categoria+"»",d:"Gastado "+fm(g)+" de "+fm(p.monto)+" este mes ("+pc.toFixed(0)+"%)."});
+    else if(pc>=80)A.push({n:2,t:"«"+p.categoria+"» llegó al "+pc.toFixed(0)+"% del presupuesto",d:"Gastado "+fm(g)+" de "+fm(p.monto)+" este mes."});});
+  // 8. Datos con fecha rara
+  const fut=[...(data.gastos||[]).filter(g=>g.fecha>hoy).map(g=>"salida «"+(g.proveedorNombre||g.descripcion)+"» del "+fechaDMY(g.fecha)),...(data.lotes||[]).filter(l=>l.fechaIngreso>hoy).slice(0,3).map(l=>"lote del "+fechaDMY(l.fechaIngreso))];
+  if(fut.length)A.push({n:2,t:"Registros con fecha futura",d:fut.slice(0,5).join(" · ")+". Probablemente un error de digitación: corrígelo para que los reportes salgan bien."});
+  // 9. Fotos por leer
+  const fp=(data.fotosMaquina||[]).filter(f=>f.estado==="pendiente").length;
+  if(fp)A.push({n:3,t:fp+" foto(s) de recarga por leer",d:"Mientras no se lean, el costo de esas ventas se calcula estimado. Revisa Fotos por leer."});
+  A.sort((a,b)=>a.n-b.n);
+  const col={1:"var(--red)",2:"#f97316",3:"var(--muted)"};const ico={1:"🔴",2:"🟠",3:"🔵"};
+  return(
+    <div>
+      <div className="section">
+        <div className="section-header"><h3>Alertas de control</h3></div>
+        <div style={{fontSize:12,color:"var(--muted)",marginBottom:10}}>Lo que podría escaparse hoy, ordenado de más a menos importante. Se calcula al abrir la pantalla.</div>
+        {A.length===0?<div style={{padding:24,textAlign:"center",color:"var(--green)",fontWeight:700}}>✅ Todo en orden: no hay alertas.</div>
+        :A.map((a,i)=><div key={i} style={{display:"flex",gap:10,padding:"10px 12px",marginBottom:8,border:"1px solid var(--border)",borderLeft:"4px solid "+col[a.n],borderRadius:8}}>
+          <div style={{fontSize:16}}>{ico[a.n]}</div>
+          <div><div style={{fontWeight:700,color:col[a.n]}}>{a.t}</div><div style={{fontSize:12,color:"var(--muted)",marginTop:2,lineHeight:1.5}}>{a.d}</div></div>
+        </div>)}
+      </div>
+    </div>
+  );
+}
+function EstadoResultados({data}){
+  const [mes,setMes]=useState(mesActual());
+  const prevMes=(()=>{const [y,m]=mes.split("-").map(Number);return m===1?(y-1)+"-12":y+"-"+String(m-1).padStart(2,"0");})();
+  const [i1,f1]=rangoDeMes(mes),[i0,f0]=rangoDeMes(prevMes);
+  const com1=useComisionesPOS(data,i1,f1);
+  const com0=useComisionesPOS(data,i0,f0);
+  const [rep,setRep]=useState([]);
+  useEffect(()=>{(async()=>{const {data:r}=await supabase.from("repuestos_movimientos").select("*").eq("tipo","salida").gte("fecha",i0).lte("fecha",f1);setRep(toCamel(r||[]));})().catch(()=>setRep([]));},[mes,data.repuestos]);
+  const maqs=data.maquinas.filter(m=>m.activa);
+  const ids=new Set(maqs.map(m=>m.id));
+  const calc=(k,com)=>{
+    const ventas=data.ventas.filter(v=>v.fecha?.startsWith(k)&&ids.has(v.maquinaId));
+    const tv=ventas.reduce((a,v)=>a+(+v.ingreso||0),0);
+    const cp=maqs.reduce((a,m)=>a+costoDeVentas(data,ventas.filter(v=>v.maquinaId===m.id),m).costo,0);
+    const cobs=data.cobranzas.filter(c=>c.fecha?.startsWith(k)&&ids.has(c.maquinaId));
+    const tc=cobs.reduce((a,c)=>a+(+c.monto||0),0);
+    const cc=cobs.reduce((a,c)=>{const m=maqs.find(x=>x.id===c.maquinaId);const mg=m&&m.margenGanancia!=null&&m.margenGanancia!==""?+m.margenGanancia:40;return a+(+c.monto||0)/(1+mg/100);},0);
+    const tcom=maqs.reduce((a,m)=>a+(com[m.id]?.comision||0),0);
+    const tmens=maqs.reduce((a,m)=>a+(com[m.id]?.mensual||0),0);
+    const ta=maqs.reduce((a,m)=>a+(+m.alquiler||0),0);
+    const tr=rep.filter(r=>r.fecha?.startsWith(k)).reduce((a,r)=>a+(+r.cantidad||0)*(+r.costoUnitario||0),0);
+    const tg=data.gastos.filter(g=>gastoOperativo(g)&&g.fecha?.startsWith(k)).reduce((a,g)=>a+(+g.monto||0),0);
+    const td=(data.devolucionesClientes||[]).filter(d=>d.fecha?.startsWith(k)).reduce((a,d)=>a+(+d.monto||0),0);
+    const sueReal=data.gastos.filter(g=>g.categoria==="Sueldos"&&g.fecha?.startsWith(k));
+    const sue=sueReal.length?sueReal.reduce((a,g)=>a+(+g.monto||0),0):(data.usuarios||[]).filter(u=>u.activo!==false&&+u.sueldo>0).reduce((a,u)=>a+(+u.sueldo||0),0);
+    const ing=tv+tc,cost=cp+cc+tcom+tmens+ta+tr+tg+td;
+    const util=ing-cost;
+    return{tv,tc,ing,cp,cc,tcom,tmens,ta,tr,tg,td,cost,util,sue,utilFinal:util-sue,sueReal:sueReal.length>0};
+  };
+  const A=calc(mes,com1),B=calc(prevMes,com0);
+  const fm=(n)=>"S/ "+(+n||0).toFixed(2);
+  const FILAS=[
+    ["Ingresos",null],["Ventas (Atento)","tv"],["Cobranzas de máquinas sin POS","tc"],["Total ingresos","ing",true],
+    ["Costos",null],["Costo de los productos","cp"],["Costo estimado de las cobranzas","cc"],["Comisión del POS","tcom"],["Alquiler de POS y SIM","tmens"],["Alquiler de los lugares","ta"],["Repuestos usados","tr"],["Otras salidas operativas","tg"],["Devoluciones a clientes","td"],["Total costos","cost",true],
+    ["Resultado",null],["Utilidad operativa","util",true],["Sueldos"+(A.sueReal?"":" (según usuarios)"),"sue"],["Utilidad después de sueldos","utilFinal",true],
+  ];
+  const var_=(a,b)=>b?((a-b)/Math.abs(b)*100):null;
+  const esCosto=(k)=>["cp","cc","tcom","tmens","ta","tr","tg","td","cost","sue"].includes(k);
+  return(
+    <div>
+      <MesNav mes={mes} setMes={setMes}/>
+      <div className="section">
+        <div className="section-header"><h3>Estado de resultados — {nombreMes(mes)}</h3></div>
+        <div className="table-wrap"><table>
+          <thead><tr><th></th><th>{nombreMes(prevMes)}</th><th>{nombreMes(mes)}</th><th>Variación</th></tr></thead>
+          <tbody>{FILAS.map(([lbl,k,neg])=>k===null
+            ?<tr key={lbl}><td colSpan={4} style={{fontWeight:800,color:"var(--accent)",fontSize:10,textTransform:"uppercase",paddingTop:10}}>{lbl}</td></tr>
+            :<tr key={lbl} style={neg?{fontWeight:800,borderTop:"1px solid var(--border)"}:undefined}>
+              <td>{lbl}</td><td style={{color:"var(--muted)"}}>{fm(B[k])}</td>
+              <td style={{color:(k==="util"||k==="utilFinal")?(A[k]<0?"var(--red)":"var(--green)"):undefined}}>{fm(A[k])}</td>
+              <td style={{fontSize:11,color:var_(A[k],B[k])==null?"var(--muted)":((var_(A[k],B[k])>0)===esCosto(k)?"var(--red)":"var(--green)")}}>{var_(A[k],B[k])==null?"—":(var_(A[k],B[k])>0?"+":"")+var_(A[k],B[k]).toFixed(0)+"%"}</td></tr>)}
+            <tr style={{borderTop:"1px solid var(--border)"}}><td>Margen sobre venta</td><td style={{color:"var(--muted)"}}>{B.ing>0?(B.util/B.ing*100).toFixed(1)+"%":"—"}</td><td><strong>{A.ing>0?(A.util/A.ing*100).toFixed(1)+"%":"—"}</strong></td><td></td></tr>
+            <tr><td>Ganancia sobre costos</td><td style={{color:"var(--muted)"}}>{B.cost>0?(B.util/B.cost*100).toFixed(1)+"%":"—"}</td><td><strong>{A.cost>0?(A.util/A.cost*100).toFixed(1)+"%":"—"}</strong></td><td></td></tr>
+          </tbody>
+        </table></div>
+        <div style={{fontSize:11,color:"var(--muted)",marginTop:8,lineHeight:1.7}}>Usa los mismos cálculos del Dashboard (costo real con planograma, estimado sin él) y suma las cobranzas de las máquinas sin POS con su costo estimado, por eso la utilidad puede diferir un poco del Dashboard. El mes en curso aún está incompleto. Las compras de mercadería y las inversiones no entran aquí: se ven en el Flujo de caja.</div>
       </div>
     </div>
   );
@@ -3919,6 +4185,17 @@ function Cobranzas({data,save,del,usuario,esAdmin=false,maqsFiltro=null,sesionUs
   const totalMes=cobranzasMes.reduce((s,c)=>s+(c.monto||0),0);
   const totalVerificado=cobranzasMes.filter(c=>c.verificado).reduce((s,c)=>s+(c.monto||0),0);
   const totalSencillo=cobranzasMes.reduce((s,c)=>s+(c.sencillo||0),0);
+  // Control del efectivo: lo que debía haber en la máquina (ventas en efectivo de Atento desde el recojo anterior) frente a lo recogido
+  const esperadoDe=(cob)=>{
+    const previas=data.cobranzas.filter(c=>c.maquinaId===cob.maquinaId&&c.id!==cob.id&&c.fecha<cob.fecha).map(c=>c.fecha).sort();
+    if(!previas.length)return null;
+    const ant=previas[previas.length-1];
+    const filasM=(data.ventasAtento||[]).filter(v=>v.maquinaId===cob.maquinaId);
+    if(!filasM.length)return null;
+    return filasM.filter(v=>v.fecha>ant&&v.fecha<=cob.fecha).reduce((a,v)=>a+(+v.ingresoEfectivo||0),0);
+  };
+  const difs=esAdmin?cobranzasMes.map(c=>{const e=esperadoDe(c);return e==null?null:{c,e,d:Math.round(((+c.monto||0)-e)*100)/100};}).filter(Boolean):[];
+  const faltante=difs.filter(x=>x.d<-2).reduce((a,x)=>a+x.d,0);
 
   const BtnCom=({cob,maqNombre})=>{
     const com=getComCob(cob.id);
@@ -3934,14 +4211,15 @@ function Cobranzas({data,save,del,usuario,esAdmin=false,maqsFiltro=null,sesionUs
         <div className="card"><div className="card-label">Total {nombreMes(mes)}</div><div className="card-value green">{fmt(totalMes)}</div><div className="card-sub">{cobranzasMes.length} registros</div></div>
         <div className="card"><div className="card-label">Verificado</div><div className="card-value green">{fmt(totalVerificado)}</div><div className="card-sub">{cobranzasMes.filter(c=>c.verificado).length} confirmados</div></div>
         <div className="card"><div className="card-label">Pendiente</div><div className="card-value amber">{fmt(totalMes-totalVerificado)}</div><div className="card-sub">{cobranzasMes.filter(c=>!c.verificado).length} por verificar</div></div>
+        {esAdmin&&difs.length>0&&<div className="card"><div className="card-label">Diferencia vs lo esperado</div><div className="card-value" style={{color:faltante<-0.5?"var(--red)":"var(--green)"}}>{faltante<-0.5?fmt(faltante):"Sin faltantes"}</div><div className="card-sub">{difs.filter(x=>x.d<-2).length} recojo(s) con faltante de {difs.length} comparados</div></div>}
         {esAdmin&&<div className="card"><div className="card-label">Sencillo entregado</div><div className="card-value blue">{fmt(totalSencillo)}</div><div className="card-sub">{cobranzasMes.filter(c=>c.sencillo>0).length} con sencillo</div></div>}
       </div>
       <div className="section">
         <div className="section-header"><h3>Cobranza — {nombreMes(mes)}</h3><button className="btn btn-primary btn-sm" onClick={()=>setModal(true)}><Icon name="plus" size={13}/> Registrar</button></div>
         <div className="table-wrap"><table>
-          <thead><tr><th>Fecha</th><th>Máquina</th><th>Ubicación</th><th>Monto cobrado</th>{esAdmin&&<th>Sencillo</th>}<th>Responsable</th><th>Estado</th><th>Comentario</th><th>Acciones</th></tr></thead>
+          <thead><tr><th>Fecha</th><th>Máquina</th><th>Ubicación</th><th>Monto cobrado</th>{esAdmin&&<th title="Ventas en efectivo de Atento desde el recojo anterior">Esperado</th>}{esAdmin&&<th>Diferencia</th>}{esAdmin&&<th>Sencillo</th>}<th>Responsable</th><th>Estado</th><th>Comentario</th><th>Acciones</th></tr></thead>
           <tbody>
-            {cobranzasMes.length===0?<tr><td colSpan={esAdmin?9:8} style={{textAlign:"center",color:"var(--muted)",padding:20}}>Sin cobranzas en {nombreMes(mes)}</td></tr>
+            {cobranzasMes.length===0?<tr><td colSpan={esAdmin?11:8} style={{textAlign:"center",color:"var(--muted)",padding:20}}>Sin cobranzas en {nombreMes(mes)}</td></tr>
             :[...cobranzasMes].reverse().map(cob=>{
               const maq=data.maquinas.find(m=>m.id===cob.maquinaId);
               const verificado=!!cob.verificado;
@@ -3950,6 +4228,7 @@ function Cobranzas({data,save,del,usuario,esAdmin=false,maqsFiltro=null,sesionUs
                 <td><strong>{maq?.nombre}</strong></td>
                 <td style={{color:"var(--muted)",fontSize:11}}>{maq?.ubicacion}</td>
                 <td style={{color:"var(--green)",fontWeight:700}}>{fmt(cob.monto)}</td>
+                {esAdmin&&(()=>{const e=esperadoDe(cob);const d=e==null?null:Math.round(((+cob.monto||0)-e)*100)/100;return <><td style={{color:"var(--muted)"}}>{e==null?"—":fmt(e)}</td><td style={{fontWeight:700,color:d==null?"var(--muted)":d<-2?"var(--red)":d>2?"var(--amber)":"var(--green)"}}>{d==null?"—":d<-2?"Falta "+fmt(-d):d>2?"Sobra "+fmt(d):"✓ Cuadra"}</td></>;})()}
                 {esAdmin&&<td>{cob.sencillo>0
                   ?<span style={{display:"inline-flex",alignItems:"center",gap:4,padding:"2px 8px",borderRadius:20,fontSize:10,fontWeight:700,background:"rgba(59,130,246,.15)",color:"var(--accent2)"}}>💵 {fmt(cob.sencillo)}</span>
                   :<span style={{color:"var(--muted)",fontSize:11}}>—</span>
@@ -10091,7 +10370,9 @@ const ADMIN_NAV=[
   {id:"dashboard",label:"Dashboard",icon:"chart"},
   {id:"cierreDia",label:"Cierre del día",icon:"bolt"},
   {id:"rentabilidad",label:"Rentabilidad",icon:"trend"},
+  {id:"alertas",label:"Alertas de control",icon:"bolt"},
   {id:"flujoCaja",label:"Flujo de caja",icon:"money"},
+  {id:"estadoResultados",label:"Estado de resultados",icon:"chart"},
   {id:"recomendaciones",label:"Recomendaciones",icon:"bolt"},
   {id:"horario",label:"Horario semanal",icon:"calendar"},
   {section:"Catálogo"},
@@ -10119,7 +10400,7 @@ const ADMIN_NAV=[
   {id:"prekit",label:"Pre-Kit reposición",icon:"kit"},
   {id:"tickets",label:"Tickets mantenimiento",icon:"wrench"},
   {id:"repuestos",label:"Almacén de repuestos",icon:"stock"},
-  {id:"gastos",label:"Gastos adicionales",icon:"bolt"},
+  {id:"gastos",label:"Salidas de efectivo",icon:"bolt"},
   {section:"Cafeteras"},
   {id:"cafeteras",label:"Control cafeteras",icon:"coffee"},
   {id:"ventasCafeteras",label:"Ventas cafeteras",icon:"chart"},
@@ -10160,8 +10441,8 @@ const ALMACENERO_NAV=[
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
 ];
 const TITLES={
-  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",horario:"Horario semanal",mihorario:"Mi horario",
-  gastos:"Gastos adicionales",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
+  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",alertas:"Alertas de control",horario:"Horario semanal",mihorario:"Mi horario",
+  gastos:"Salidas de efectivo",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
   historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Subir reportes Niubiz",costoPosProductos:"Costo POS por producto",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
@@ -10185,7 +10466,7 @@ const GRUPOS=[
   {id:"g_equipo",label:"Equipo",icon:"users",hijos:[["gestionUsuarios","Personal y usuarios"],["gestionRoles","Roles y permisos"]]},
 ];
 const MENU_AGRUPADO=[
-  {section:"Resumen",items:["mihorario","dashboard","rentabilidad","flujoCaja","horario","recomendaciones","cierreDia"]},
+  {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","flujoCaja","estadoResultados","horario","recomendaciones","cierreDia"]},
   {section:"Operaciones",items:["g_maquinas","g_mantenimiento"]},
   {section:"Almacén",items:["g_productos","g_movimientos","repuestos"]},
   {section:"Ventas y cobros",items:["g_ventas","g_fotos","g_cobranzas","g_pos","devolucionesClientes","gastos"]},
@@ -10367,7 +10648,7 @@ export default function App(){
     case "planograma": return <Planograma data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} maqsFiltro={maqsAsignadasHoy} maqInicial={maqFotoPre} onMaqInicialUsada={()=>setMaqFotoPre(null)} recargar={()=>loadAll(true)}/>;
     case "historialPlanogramas": return <HistorialPlanogramas data={data}/>;
     case "lotes": return <LotesProveedores data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)} vistaInicial={vistaLotes}/>;
-    case "depositoPos": return <DepositoPOS data={data}/>;
+    case "depositoPos": return <DepositoPOS data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "costoPosProductos": return <CostoPosProductos data={data}/>;
     case "conciliacionNiubiz": return <ConciliacionNiubiz data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "contratosPos": return <ContratosPOS data={data} save={saveWrapped} del={delWrapped}/>;
@@ -10376,11 +10657,13 @@ export default function App(){
     case "ventasAtento": return <VentasAtento data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} recargar={()=>loadAll(true)}/>;
     case "listaPreciosCampo": return <ListaPreciosCampo data={data} maqsFiltro={maqsAsignadasHoy}/>;
     case "recomendaciones": return <Recomendaciones data={data} save={saveWrapped} sesionUsuario={sesionUsuario}/>;
+    case "alertas": return <AlertasControl data={data}/>;
+    case "estadoResultados": return <EstadoResultados data={data}/>;
     case "flujoCaja": return <FlujoCaja data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "rentabilidad": return <Rentabilidad data={data} maqsFiltro={maqsAsignadasHoy} recargar={()=>loadAll(true)}/>;
     case "horario":      return <HorarioAdmin data={data} save={saveWrapped}/>;
     case "mihorario":    return <MiHorario data={data} save={saveWrapped} puedeComentarMaq={esAbastecedor||esAdmin} sesionUsuario={sesionUsuario}/>;
-    case "gastos":       return <GastosAdicionales data={data} save={saveWrapped} del={delWrapped}/>;
+    case "gastos":       return <GastosAdicionales data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "productos":    return <Productos data={data} save={saveWrapped} del={delWrapped} soloEditar={esAlmacenero} recargar={()=>loadAll(true)} usuarioNombre={sesionUsuario?.nombre||""}/>;
     case "precios":      return <ListaPrecios data={data}/>;
     case "proveedores":  return <Proveedores data={data} save={saveWrapped} del={delWrapped} soloEditar={esAlmacenero}/>;
