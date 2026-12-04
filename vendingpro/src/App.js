@@ -2388,11 +2388,22 @@ function cargarXLSX(){
 async function leerReporteNiubiz(file){
   const X=await cargarXLSX();
   const wb=X.read(await file.arrayBuffer(),{type:"array"});
-  const filas=X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:""});
-  const hi=filas.findIndex(f=>f.some(c=>String(c).trim()==="Fecha y Hora de Operación"));
-  if(hi<0)throw new Error("No parece un reporte «Mis depósitos» de Niubiz (no encontré la columna «Fecha y Hora de Operación»).");
-  const cab=filas[hi].map(c=>String(c).trim());
-  const col=(n)=>cab.indexOf(n);
+  // Se comparan los títulos sin tildes, mayúsculas, espacios ni vocales, para que no falle si Niubiz cambia un detalle del formato o el archivo trae mal las tildes
+  const sk=(c)=>String(c==null?"":c).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"").replace(/[aeiou]/g,"");
+  const KFH=sk("Fecha y Hora de Operación");
+  let filas=[],hi=-1;
+  for(const nombre of wb.SheetNames){
+    const f=X.utils.sheet_to_json(wb.Sheets[nombre],{header:1,raw:true,defval:""});
+    const h=f.findIndex(r=>r.some(c=>sk(c)===KFH));
+    if(h>=0){filas=f;hi=h;break;}
+    if(!filas.length)filas=f;
+  }
+  if(hi<0){
+    const primera=(filas.find(r=>r.some(c=>String(c).trim()))||[]).map(c=>String(c).trim()).filter(Boolean).slice(0,6).join(" | ");
+    throw new Error("No parece un reporte «Mis depósitos» de Niubiz (no encontré la columna «Fecha y Hora de Operación»)."+(primera?" Lo primero que trae el archivo es: "+primera:" El archivo parece vacío."));
+  }
+  const cab=filas[hi].map(c=>sk(c));
+  const col=(n)=>cab.indexOf(sk(n));
   const isoDMY=(t)=>{const m=String(t||"").match(/(\d{2})[-/](\d{2})[-/](\d{4})/);return m?m[3]+"-"+m[2]+"-"+m[1]:"";};
   const I={idop:col("ID Operación"),com:col("Cód. Comercio"),fh:col("Fecha y Hora de Operación"),dep:col("Fecha de depósito"),tipo:col("Tipo de Operación"),tarj:col("Tarjeta"),ttar:col("Tipo de Tarjeta"),orig:col("Origen Tarjeta"),marca:col("Marca de Tarjeta"),imp:col("Importe de Operación"),ctot:col("Comisión Total"),cnb:col("Comisión Niubiz"),igv:col("IGV"),sum:col("Suma Depositada"),term:col("N° Serie Terminal"),aut:col("Código Autorización"),nombre:col("Nombre Comercial")};
   ["com","fh","tipo","imp","ctot","sum"].forEach(k=>{if(I[k]<0)throw new Error("Falta una columna esperada en el reporte de Niubiz.");});
@@ -3033,12 +3044,12 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null,dataAll=null}){
   return(
     <div>
       <div className="section">
-        <div className="section-header"><h3>Subir reportes Niubiz</h3></div>
+        <div className="section-header"><h3>Subir depósitos Niubiz</h3></div>
         <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:12}}>
           Sube el reporte <strong>«Mis depósitos» (detalle)</strong> de Niubiz en Excel o CSV. Es un reporte <strong>general</strong>: puedes subirlo desde cualquier zona y el sistema asigna cada operación a su zona según el <strong>código de comercio</strong> de la máquina. Se <strong>registra</strong> en el sistema (también si es de fechas pasadas) y no deja subir dos veces la misma fecha de abono. El sistema lo cruza con las ventas con tarjeta/QR de Atento por máquina, fecha, hora (±10 min) y monto, y verifica cada cobro contra tu contrato con Niubiz (afiliación 651069989): comisión, IGV y monto depositado.
         </div>
         <label className="btn btn-primary" style={{display:"inline-block",cursor:"pointer"}}>
-          {leyendo?"Leyendo…":"📤 Subir reporte de Niubiz"}
+          {leyendo?"Leyendo…":"📤 Subir depósitos de Niubiz"}
           <input type="file" accept=".xlsx,.xls,.csv" onChange={subir} disabled={leyendo} style={{display:"none"}}/>
         </label>
         {nombreArch&&<span style={{marginLeft:10,fontSize:12,color:"var(--muted)"}}>Mostrando: {nombreArch}</span>}
@@ -10526,7 +10537,7 @@ const ADMIN_NAV=[
   {id:"fotosPorLeer",label:"Fotos por leer",icon:"camera"},
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
   {id:"depositoPos",label:"Depósito POS",icon:"money"},
-  {id:"conciliacionNiubiz",label:"Subir reportes Niubiz",icon:"money"},
+  {id:"conciliacionNiubiz",label:"Subir depósitos Niubiz",icon:"money"},
   {id:"costoPosProductos",label:"Costo POS por producto",icon:"money"},
   {id:"contratosPos",label:"Contratos POS",icon:"money"},
   {id:"ventas",label:"Ventas",icon:"chart"},
@@ -10584,7 +10595,7 @@ const TITLES={
   gastos:"Salidas de efectivo",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
-  historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Subir reportes Niubiz",costoPosProductos:"Costo POS por producto",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
+  historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Subir depósitos Niubiz",costoPosProductos:"Costo POS por producto",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
 };
 const ROL_ICONO={admin:"🔐",abastecedor:"🔧",almacenero:"🏭",undefined:"👤"};
 const ROL_NOMBRE={admin:"Administrador",abastecedor:"Abastecedor",almacenero:"Almacenero"};
@@ -10600,7 +10611,7 @@ const GRUPOS=[
   {id:"g_ventas",label:"Ventas",icon:"chart",hijos:[["ventas","Ventas"],["ventasAtento","Importar Atento"],["reportes","Reportes"]]},
   {id:"g_fotos",label:"Fotos de recarga",icon:"camera",hijos:[["planograma","Foto de recarga"],["fotosPorLeer","Fotos por leer"],["historialPlanogramas","Historial de planogramas"]]},
   {id:"g_cobranzas",label:"Cobranzas",icon:"money",hijos:[["cobranzas","Cobranzas"],["sencillo","Control de sencillo"]]},
-  {id:"g_pos",label:"POS",icon:"money",hijos:[["depositoPos","Depósito POS"],["contratosPos","Contratos POS"],["conciliacionNiubiz","Subir reportes Niubiz"],["costoPosProductos","Costo POS por producto"]]},
+  {id:"g_pos",label:"POS",icon:"money",hijos:[["depositoPos","Depósito POS"],["contratosPos","Contratos POS"],["conciliacionNiubiz","Subir depósitos Niubiz"],["costoPosProductos","Costo POS por producto"]]},
   {id:"g_cafeteras",label:"Cafeteras",icon:"coffee",hijos:[["cafeteras","Control"],["ventasCafeteras","Ventas"]]},
   {id:"g_equipo",label:"Equipo",icon:"users",hijos:[["gestionUsuarios","Personal y usuarios"],["gestionRoles","Roles y permisos"]]},
 ];
