@@ -313,6 +313,7 @@ const TABLE_MAP={
   zonas:'zonas',
   creditos:'creditos',
   creditosCuotas:'creditos_cuotas',
+  boletasDiarias:'boletas_diarias',
   proveedores:'proveedores',
   maquinas:'maquinas',
   stock:'stock',
@@ -397,7 +398,7 @@ function useFirebase(){
       const tables=['productos','proveedores','maquinas','stock','traslados','ventas',
         'cobranzas','gastos','sugerencias','devoluciones','stock_maquina','sencillo',
         'tickets','productos_eco','personal','usuarios','listas_precios','cafeteras',
-        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor','depositos_pos','presupuestos','zonas','creditos','creditos_cuotas'];
+        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor','depositos_pos','presupuestos','zonas','creditos','creditos_cuotas','boletas_diarias'];
       // Supabase devuelve máx. 1000 filas por consulta: se pide por páginas para no perder ventas
       const traerTodo=async(t)=>{
         const cols=t==='ventas_atento'?COLS_ATENTO:'*';
@@ -426,14 +427,14 @@ function useFirebase(){
       const [productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,stockMaquina,sencillo,
         tickets,productosEco,personal,usuarios,listasPrecios,cafeteras,
-        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas]=results.map(r=>toCamel(r.data||[]));
+        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas,boletasDiarias]=results.map(r=>toCamel(r.data||[]));
 
       if(!mountedRef.current)return;
       const newData={
         productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,
         stockMaquina,sencillo,tickets,productosEco,personal,
-        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas,
+        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas,boletasDiarias,
         horario:horarioObj,
       };
       // Solo actualiza si los datos cambiaron — evita re-renders innecesarios que cierran modales
@@ -927,6 +928,121 @@ function HistorialPlanogramas({data}){
         </table></div>
       </div></div>}
       {zoom&&<div className="modal-overlay" onClick={()=>setZoom(null)} style={{cursor:"zoom-out"}}><img src={zoom} alt="Foto" style={{maxWidth:"95vw",maxHeight:"92vh",borderRadius:10}}/></div>}
+    </div>
+  );
+}
+
+// ─── FECHAS DE ABASTECIMIENTO: cuándo se abasteció cada máquina (fotos de recarga + registros manuales) ───
+function FechasAbastecimiento({data}){
+  const hoy=ahoraLocal().fecha;
+  const [maqF,setMaqF]=useState("todas");
+  const [rango,setRango]=useState(30);
+  const desde=rango===0?"0000-00-00":sumarDias(hoy,-(rango-1));
+  const maqs=(data.maquinas||[]).filter(m=>m.activa&&m.tipo!=="cafetera"&&!(data.cafeteras||[]).some(c=>c.maquinaId===m.id));
+  const ids=new Set(maqs.map(m=>m.id));
+  // Un abastecimiento = una máquina en un día. Se juntan fotos leídas, fotos por leer y registros manuales.
+  const eventos={};
+  const agregar=(maquinaId,fecha,hora,quien,origen)=>{
+    if(!ids.has(maquinaId)||!fecha)return;
+    const k=maquinaId+"|"+fecha;
+    const e=eventos[k]||(eventos[k]={maquinaId,fecha,hora:hora||"",quien:"",origenes:[]});
+    if(hora&&(!e.hora||hora<e.hora))e.hora=hora;
+    if(quien&&!e.quien)e.quien=quien;
+    if(!e.origenes.includes(origen))e.origenes.push(origen);
+  };
+  (data.planogramas||[]).forEach(p=>agregar(p.maquinaId,p.fecha,p.hora,p.usuarioNombre,"Foto leída"));
+  (data.fotosMaquina||[]).filter(f=>!f.planogramaId&&f.estado!=="leida").forEach(f=>agregar(f.maquinaId,f.fecha,f.hora,f.usuarioNombre,"Foto por leer"));
+  (data.recargas||[]).forEach(r=>agregar(r.maquinaId,r.fecha,r.hora,r.registradoPor,"Registro manual"));
+  const todos=Object.values(eventos);
+  const enRango=todos.filter(e=>e.fecha>=desde&&e.fecha<=hoy&&(maqF==="todas"||e.maquinaId===maqF));
+  const lista=[...enRango].sort((a,b)=>(b.fecha+(b.hora||"")).localeCompare(a.fecha+(a.hora||"")));
+  const nombre=(id)=>(maqs.find(m=>m.id===id)||{}).nombre||"—";
+  const dias=(f)=>Math.max(0,Math.round((new Date(hoy+"T12:00:00")-new Date(f+"T12:00:00"))/86400000));
+  const resumen=maqs.filter(m=>maqF==="todas"||m.id===maqF).map(m=>{
+    const mine=todos.filter(e=>e.maquinaId===m.id).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+    const enR=mine.filter(e=>e.fecha>=desde&&e.fecha<=hoy);
+    const ult=mine[0]||null;
+    let cada=null;
+    if(enR.length>=2){const fs=enR.map(e=>e.fecha).sort();cada=Math.round(dias(fs[0])-dias(fs[fs.length-1]))/(fs.length-1);}
+    return{m,ult,n:enR.length,cada,d:ult?dias(ult.fecha):null};
+  }).sort((a,b)=>(b.d===null?9999:b.d)-(a.d===null?9999:a.d));
+  // Cuadrícula día por día (solo cuando el rango es corto)
+  const colsDias=[];
+  if(rango>0&&rango<=30)for(let i=rango-1;i>=0;i--)colsDias.push(sumarDias(hoy,-i));
+  const hecho=new Set(enRango.map(e=>e.maquinaId+"|"+e.fecha));
+  const badgeDias=(d)=>d===null?<span className="badge red">Sin registros</span>:d===0?<span className="badge green">Hoy</span>:<span className={"badge "+(d<=7?"green":d<=14?"amber":"red")}>hace {d} día{d===1?"":"s"}</span>;
+  return(
+    <div>
+      <div className="filtro-bar">
+        <span className="filtro-label"><Icon name="filter" size={13}/> Máquina:</span>
+        <select value={maqF} onChange={e=>setMaqF(e.target.value)}>
+          <option value="todas">Todas</option>
+          {maqs.map(m=><option key={m.id} value={m.id}>{m.nombre} — {m.ubicacion}</option>)}
+        </select>
+        <span className="filtro-label" style={{marginLeft:8}}>Período:</span>
+        <select value={rango} onChange={e=>setRango(+e.target.value)}>
+          <option value={14}>Últimos 14 días</option>
+          <option value={30}>Últimos 30 días</option>
+          <option value={90}>Últimos 90 días</option>
+          <option value={0}>Todo el historial</option>
+        </select>
+      </div>
+      <div style={{fontSize:12,color:"var(--muted)",marginBottom:10}}>Cada fecha sale de las fotos de recarga (planograma) que sube el abastecedor y de los registros manuales de «Máquinas por abastecer». Si una máquina se abasteció dos veces el mismo día, cuenta una sola vez.</div>
+
+      <div className="section">
+        <div className="section-header"><h3>Último abastecimiento por máquina</h3></div>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Máquina</th><th>Último abastecimiento</th><th>Hace</th><th>Veces en el período</th><th>Promedio</th></tr></thead>
+          <tbody>
+            {resumen.length===0?<tr><td colSpan={5} style={{textAlign:"center",color:"var(--muted)",padding:20}}>No hay máquinas</td></tr>
+            :resumen.map(r=>(
+              <tr key={r.m.id}>
+                <td><strong>{r.m.nombre}</strong><div style={{fontSize:11,color:"var(--muted)"}}>{r.m.ubicacion||""}</div></td>
+                <td>{r.ult?fechaDMY(r.ult.fecha)+(r.ult.hora?" · "+r.ult.hora.slice(0,5):""):"—"}</td>
+                <td>{badgeDias(r.d)}</td>
+                <td>{r.n}</td>
+                <td style={{color:"var(--muted)"}}>{r.cada?"cada "+r.cada.toFixed(1).replace(/\.0$/,"")+" días":"—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      </div>
+
+      {colsDias.length>0&&resumen.length>0&&<div className="section">
+        <div className="section-header"><h3>Calendario de abastecimientos</h3></div>
+        <div style={{overflowX:"auto",padding:"4px 14px 12px"}}>
+          <table style={{borderCollapse:"collapse",fontSize:11}}>
+            <thead><tr><th style={{textAlign:"left",padding:"4px 8px",position:"sticky",left:0,background:"var(--surface)"}}>Máquina</th>
+              {colsDias.map(f=><th key={f} style={{padding:"4px 3px",fontWeight:f===hoy?800:500,color:f===hoy?"var(--accent)":"var(--muted)",minWidth:22,textAlign:"center"}}>{f.slice(8)}<div style={{fontSize:9}}>{f.slice(5,7)}</div></th>)}
+            </tr></thead>
+            <tbody>{resumen.map(r=>(
+              <tr key={r.m.id}>
+                <td style={{padding:"4px 8px",whiteSpace:"nowrap",position:"sticky",left:0,background:"var(--surface)"}}>{r.m.nombre}</td>
+                {colsDias.map(f=>{const ok=hecho.has(r.m.id+"|"+f);return <td key={f} title={fechaDMY(f)+(ok?" · abastecida":"")} style={{padding:2,textAlign:"center"}}><div style={{width:18,height:18,borderRadius:5,margin:"0 auto",background:ok?"var(--green)":"rgba(0,0,0,.06)",color:"#fff",fontSize:11,lineHeight:"18px"}}>{ok?"✓":""}</div></td>;})}
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>}
+
+      <div className="section">
+        <div className="section-header"><h3>Lista de fechas ({lista.length})</h3></div>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Fecha</th><th>Máquina</th><th>Hora</th><th>Registrado por</th><th>Origen</th></tr></thead>
+          <tbody>
+            {lista.length===0?<tr><td colSpan={5} style={{textAlign:"center",color:"var(--muted)",padding:20}}>No hay abastecimientos en este período</td></tr>
+            :lista.map(e=>(
+              <tr key={e.maquinaId+e.fecha}>
+                <td><strong>{fechaDMY(e.fecha)}</strong></td>
+                <td>{nombre(e.maquinaId)}</td>
+                <td style={{color:"var(--muted)"}}>{e.hora?e.hora.slice(0,5):"—"}</td>
+                <td style={{color:"var(--muted)"}}>{e.quien||"—"}</td>
+                <td>{e.origenes.map(o=><span key={o} className={"badge "+(o==="Foto leída"?"green":o==="Foto por leer"?"amber":"")} style={{marginRight:4}}>{o}</span>)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      </div>
     </div>
   );
 }
@@ -2712,6 +2828,10 @@ function AlertasControl({data}){
   cuotasEnAlerta(data,7).forEach(q=>{const nom=(q.credito?.nombre||"Crédito")+" · cuota "+q.nro;
     if(q.dias<0)A.push({n:1,t:"Cuota de crédito vencida: "+nom,d:fm(q.monto)+" venció el "+fechaDMY(q.fechaVenc)+" (hace "+(-q.dias)+" día(s)). Entra a Créditos bancarios y paga o corrige la fecha."});
     else A.push({n:q.dias<=3?1:2,t:"Cuota de crédito "+(q.dias===0?"vence hoy":"vence en "+q.dias+" día(s)")+": "+nom,d:fm(q.monto)+" · "+fechaDMY(q.fechaVenc)+"."});});
+  // 11. Boletas diarias sin emitir (días de hace 2 días o más)
+  {const regs=new Map((data.boletasDiarias||[]).map(r=>[r.id,r]));
+   const pb=ventasPorDiaZona(data).filter(x=>x.fecha<=mas(hoy,-2)&&x.fecha>=mas(hoy,-60)&&!(regs.get(x.id)||{}).emitida);
+   if(pb.length)A.push({n:2,t:pb.length+" día(s) con boletas diarias por emitir",d:"El más antiguo es del "+fechaDMY(pb.map(x=>x.fecha).sort()[0])+" · "+fm(pb.reduce((a,x)=>a+x.monto,0))+" en total. Entra a Finanzas y control → Boletas diarias."});}
   // 9. Fotos por leer
   const fp=(data.fotosMaquina||[]).filter(f=>f.estado==="pendiente").length;
   if(fp)A.push({n:3,t:fp+" foto(s) de recarga por leer",d:"Mientras no se lean, el costo de esas ventas se calcula estimado. Revisa Fotos por leer."});
@@ -3038,6 +3158,102 @@ function CreditosBancarios({data,save,del,sesionUsuario=null}){
           <div className="form-group"><label>Monto (S/)</label><input type="number" step="0.01" value={edQ.monto} onChange={e=>setEdQ({...edQ,monto:e.target.value})}/></div>
         </div>
         <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>setEdQ(null)}>Cancelar</button><button className="btn btn-primary" onClick={guardarCuota}>Guardar</button></div>
+      </div></div>}
+    </div>
+  );
+}
+// ─── Boletas diarias sin nombre (clientes varios): el total vendido de cada día se parte en boletas de hasta el tope (S/ 600 por defecto) ───
+const TOPE_BOLETA_DEF=600;
+const leerTopeBoleta=()=>{try{const v=+localStorage.getItem("gamatic_tope_boleta");return v>0?v:TOPE_BOLETA_DEF;}catch(_){return TOPE_BOLETA_DEF;}};
+function partirBoletas(monto,tope){
+  const m=Math.round((+monto||0)*100);const t=Math.round((+tope||TOPE_BOLETA_DEF)*100);
+  if(m<=0||t<=0)return[];
+  const out=[];let r=m;while(r>0){const x=Math.min(r,t);out.push(x/100);r-=x;}
+  return out;
+}
+// Ventas de cada día por zona: Atento (máquinas con POS) + cobranzas (máquinas sin POS)
+function ventasPorDiaZona(d){
+  const maq=new Map((d.maquinas||[]).map(m=>[m.id,m]));
+  const M={};
+  const add=(f,mid,monto)=>{const m=maq.get(mid);if(!m||!f||!(monto>0))return;const z=zonaDe(m);const k=f+"|"+z;const x=(M[k]=M[k]||{fecha:f,zona:z,monto:0,maqs:new Set()});x.monto+=monto;x.maqs.add(mid);};
+  (d.ventasAtento||[]).forEach(v=>add(v.fecha,v.maquinaId,(+v.totalIngreso>0?+v.totalIngreso:(+v.ingresoEfectivo||0)+(+v.ingresoYape||0)+(+v.ingresoTarjeta||0))));
+  (d.cobranzas||[]).forEach(c=>{const m=maq.get(c.maquinaId);if(m&&!m.conPos)add(c.fecha,c.maquinaId,+c.monto||0);});
+  return Object.values(M).map(x=>({...x,monto:Math.round(x.monto*100)/100,nMaq:x.maqs.size,id:"bd-"+x.fecha+"-"+x.zona}));
+}
+function BoletasDiarias({data,dataAll=null,save,del,sesionUsuario=null}){
+  const hoy=ahoraLocal().fecha;const ayer=sumarDias(hoy,-1);
+  const [tope,setTopeSt]=useState(leerTopeBoleta());
+  const setTope=(v)=>{setTopeSt(v);try{localStorage.setItem("gamatic_tope_boleta",String(v));}catch(_){/* nada */}};
+  const [desde,setDesde]=useState(sumarDias(hoy,-30));
+  const [hasta,setHasta]=useState(ayer);
+  const [ver,setVer]=useState("pend"); // pend | todas
+  const [dlg,setDlg]=useState(null);
+  const fm=(n)=>"S/ "+(+n||0).toLocaleString("es-PE",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const zonaAct=data.zonaActual?data.zonaActual.nombre:null;
+  const regs=new Map((data.boletasDiarias||[]).map(r=>[r.id,r]));
+  const filas=ventasPorDiaZona(dataAll||data).filter(x=>(!zonaAct||x.zona===zonaAct)&&x.fecha>=desde&&x.fecha<=hasta).sort((a,b)=>b.fecha.localeCompare(a.fecha)||a.zona.localeCompare(b.zona))
+    .map(x=>{const r=regs.get(x.id);const partes=partirBoletas(x.monto,tope);return{...x,r,partes,emitida:!!(r&&r.emitida),cambio:!!(r&&r.emitida&&Math.abs((+r.monto||0)-x.monto)>0.005)};});
+  const lista=ver==="pend"?filas.filter(f=>!f.emitida||f.cambio):filas;
+  const pend=filas.filter(f=>!f.emitida);
+  const totPend=pend.reduce((a,f)=>a+f.monto,0);
+  const nBolPend=pend.reduce((a,f)=>a+f.partes.length,0);
+  const igv=(m)=>Math.round((m-m/1.18)*100)/100;
+  const marcar=async()=>{
+    const f=dlg.f;
+    await save("boletasDiarias",f.id,{id:f.id,fecha:f.fecha,zona:f.zona,monto:f.monto,nBoletas:f.partes.length,emitida:true,series:dlg.series.trim(),fechaEmision:dlg.fechaEmision||hoy,emitidoPor:sesionUsuario?.nombre||"",nota:dlg.nota||""});
+    setDlg(null);notificar("Boletas del "+fechaDMY(f.fecha)+" marcadas como emitidas");
+  };
+  const deshacer=async(f)=>{if(!window.confirm("¿Marcar estas boletas como NO emitidas?"))return;await del("boletasDiarias",f.id);};
+  const csv=()=>{
+    const l=["Fecha,Zona,Boleta,Total (con IGV),Valor de venta,IGV 18%,Cliente"];
+    pend.slice().reverse().forEach(f=>f.partes.forEach((p,i)=>l.push([f.fecha,f.zona,(i+1)+" de "+f.partes.length,p.toFixed(2),(p/1.18).toFixed(2),igv(p).toFixed(2),"CLIENTES VARIOS (sin nombre)"].join(","))));
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["﻿"+l.join("\n")],{type:"text/csv"}));a.download="boletas_pendientes_"+desde+"_"+hasta+".csv";a.click();
+  };
+  return(
+    <div>
+      <div className="cards">
+        <div className="card"><div className="card-label">Días por emitir</div><div className={"card-value "+(pend.length?"amber":"green")}>{pend.length}</div><div className="card-sub">{desde===hasta?"":"en el rango elegido"}</div></div>
+        <div className="card"><div className="card-label">Boletas por emitir</div><div className="card-value blue">{nBolPend}</div><div className="card-sub">de hasta {fm(tope)} cada una</div></div>
+        <div className="card"><div className="card-label">Monto por emitir</div><div className="card-value">{fm(totPend)}</div><div className="card-sub">valor de venta {fm(totPend/1.18)}</div></div>
+        <div className="card"><div className="card-label">IGV (18%) por emitir</div><div className="card-value red">{fm(igv(totPend))}</div></div>
+      </div>
+      <div className="section">
+        <div className="section-header"><h3>Boletas diarias sin nombre</h3><button className="btn btn-secondary btn-sm" onClick={csv} disabled={!pend.length}>⬇ Pendientes (CSV)</button></div>
+        <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:10}}>Cada día se suma lo vendido por zona y se divide en boletas a «clientes varios» (sin nombre) de hasta el tope. Emítelas en SUNAT (SOL o tu facturador) y aquí marca el día como emitido para llevar el control. Los montos incluyen el IGV de 18%.</div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10,alignItems:"end",marginBottom:12}}>
+          <div className="form-group" style={{margin:0}}><label>Tope por boleta (S/)</label><input type="number" min="1" value={tope} onChange={e=>setTope(+e.target.value||TOPE_BOLETA_DEF)}/></div>
+          <div className="form-group" style={{margin:0}}><label>Desde</label><input type="date" value={desde} onChange={e=>setDesde(e.target.value)}/></div>
+          <div className="form-group" style={{margin:0}}><label>Hasta</label><input type="date" value={hasta} max={hoy} onChange={e=>setHasta(e.target.value)}/></div>
+          <div style={{display:"flex",gap:6}}><button className={"btn btn-sm "+(ver==="pend"?"btn-primary":"btn-secondary")} onClick={()=>setVer("pend")}>Por emitir</button><button className={"btn btn-sm "+(ver==="todas"?"btn-primary":"btn-secondary")} onClick={()=>setVer("todas")}>Todos</button></div>
+        </div>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Fecha</th>{!zonaAct&&<th>Zona</th>}<th>Vendido (con IGV)</th><th>Valor de venta</th><th>IGV 18%</th><th>Boletas</th><th>Estado</th><th></th></tr></thead>
+          <tbody>
+            {lista.length===0&&<tr><td colSpan={zonaAct?7:8} style={{padding:24,textAlign:"center",color:"var(--muted)"}}>{ver==="pend"?"✅ No hay días pendientes en este rango.":"Sin ventas en este rango."}</td></tr>}
+            {lista.map(f=>(<tr key={f.id}>
+              <td><strong>{fechaDMY(f.fecha)}</strong></td>{!zonaAct&&<td>{f.zona}</td>}
+              <td><strong>{fm(f.monto)}</strong><div style={{fontSize:10,color:"var(--muted)"}}>{f.nMaq} máquina(s)</div></td>
+              <td>{fm(f.monto/1.18)}</td><td>{fm(igv(f.monto))}</td>
+              <td style={{fontSize:12}}>{f.partes.length} × <span style={{color:"var(--muted)"}}>{f.partes.map(p=>p.toFixed(2)).join(" + ")}</span></td>
+              <td>{f.emitida?(f.cambio?<span className="badge amber" title={"Se emitió por "+fm(f.r.monto)}>Emitida, pero cambió a {fm(f.monto)}</span>:<span className="badge green">Emitida</span>):<span className={"badge "+(f.fecha<sumarDias(hoy,-2)?"red":"amber")}>Por emitir</span>}{f.r?.series&&<div style={{fontSize:10,color:"var(--muted)",marginTop:2}}>{f.r.series}</div>}</td>
+              <td style={{whiteSpace:"nowrap"}}>{f.emitida&&!f.cambio?<button className="btn btn-secondary btn-sm" onClick={()=>deshacer(f)}>Deshacer</button>:<button className="btn btn-primary btn-sm" onClick={()=>setDlg({f,series:f.r?.series||"",fechaEmision:hoy,nota:""})}>✓ Ya emití</button>}</td></tr>))}
+          </tbody>
+        </table></div>
+      </div>
+      {dlg&&<div className="modal-overlay"><div className="modal">
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}><h3 style={{margin:0}}>Boletas del {fechaDMY(dlg.f.fecha)}{!zonaAct?" · "+dlg.f.zona:""}</h3><CloseBtn onClick={()=>setDlg(null)}/></div>
+        <div style={{fontSize:12,color:"var(--muted)",marginBottom:8}}>Emite {dlg.f.partes.length===1?"esta boleta":"estas "+dlg.f.partes.length+" boletas"} en SOL a <strong>clientes varios (sin nombre)</strong>. Usa estos montos tal cual; suman lo vendido ese día ({fm(dlg.f.monto)}).</div>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Boleta</th><th>Valor de venta</th><th>IGV 18%</th><th>Total</th></tr></thead>
+          <tbody>{dlg.f.partes.map((p,i)=>(<tr key={i}><td>{i+1} de {dlg.f.partes.length}</td><td>{(p/1.18).toFixed(2)}</td><td>{igv(p).toFixed(2)}</td><td><strong>{p.toFixed(2)}</strong></td></tr>))}
+            {dlg.f.partes.length>1&&<tr style={{borderTop:"1px solid var(--border)",fontWeight:700}}><td>Total del día</td><td>{(dlg.f.monto/1.18).toFixed(2)}</td><td>{igv(dlg.f.monto).toFixed(2)}</td><td>{dlg.f.monto.toFixed(2)}</td></tr>}</tbody>
+        </table></div>
+        <div style={{fontSize:11,color:"var(--muted)",margin:"6px 0 10px"}}>Descripción sugerida del ítem: <strong>Venta de productos varios (máquinas expendedoras) {fechaDMY(dlg.f.fecha)}</strong> · cantidad 1.</div>
+        <div className="form-row">
+          <div className="form-group"><label>Fecha de emisión</label><input type="date" value={dlg.fechaEmision} onChange={e=>setDlg({...dlg,fechaEmision:e.target.value})}/></div>
+          <div className="form-group"><label>Serie y números (opcional)</label><input value={dlg.series} onChange={e=>setDlg({...dlg,series:e.target.value})} placeholder="Ej: B001-120 al B001-122"/></div>
+        </div>
+        <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>setDlg(null)}>Cancelar</button><button className="btn btn-primary" onClick={marcar}>Marcar como emitidas</button></div>
       </div></div>}
     </div>
   );
@@ -10692,6 +10908,7 @@ const ADMIN_NAV=[
   {id:"alertas",label:"Alertas de control",icon:"bolt"},
   {id:"flujoCaja",label:"Flujo de caja",icon:"money"},
   {id:"estadoResultados",label:"Estado de resultados",icon:"chart"},
+  {id:"boletasDiarias",label:"Boletas diarias",icon:"money"},
   {id:"creditos",label:"Créditos bancarios",icon:"money"},
   {id:"zonas",label:"Zonas",icon:"machine"},
   {id:"recomendaciones",label:"Recomendaciones",icon:"bolt"},
@@ -10704,6 +10921,7 @@ const ADMIN_NAV=[
   {id:"maquinas",label:"Máquinas",icon:"machine"},
   {id:"stockMaquina",label:"Stock por máquina",icon:"layers"},
   {id:"planograma",label:"Foto de recarga de máquina",icon:"camera"},
+  {id:"fechasAbastecimiento",label:"Fechas de abastecimiento",icon:"kit"},
   {id:"historialPlanogramas",label:"Historial de planogramas",icon:"layers"},
   {id:"fotosPorLeer",label:"Fotos por leer",icon:"camera"},
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
@@ -10762,11 +10980,11 @@ const ALMACENERO_NAV=[
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
 ];
 const TITLES={
-  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",zonas:"Zonas de operación",creditos:"Créditos bancarios",alertas:"Alertas de control",horario:"Horario semanal",mihorario:"Mi horario",
+  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",zonas:"Zonas de operación",creditos:"Créditos bancarios",boletasDiarias:"Boletas diarias",alertas:"Alertas de control",horario:"Horario semanal",mihorario:"Mi horario",
   gastos:"Salidas de efectivo",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
-  historialPlanogramas:"Historial de planogramas",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Subir depósitos Niubiz",costoPosProductos:"Costo POS por producto",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
+  historialPlanogramas:"Historial de planogramas",fechasAbastecimiento:"Fechas de abastecimiento",lotes:"Lotes y proveedores",depositoPos:"Depósito POS",conciliacionNiubiz:"Subir depósitos Niubiz",costoPosProductos:"Costo POS por producto",contratosPos:"Contratos POS",abastecimiento:"Máquinas por abastecer",recomendaciones:"Recomendaciones",devoluciones:"Devolución de productos",devolucionesClientes:"Devoluciones a clientes",cierreDia:"Cierre del día",personal:"Personal",gestionUsuarios:"Gestión de usuarios",adminListasPrecios:"Listas de precios",listaPreciosCampo:"Lista de precios",cafeteras:"Control de cafeteras",ventasCafeteras:"Ventas de cafeteras",planograma:"Foto de recarga de máquina",fotosPorLeer:"Fotos por leer",repuestos:"Almacén de repuestos",ventasAtento:"Ventas Atento",gestionRoles:"Roles y permisos",sugerencias:"Sugerencias",stockMaquina:"Stock por máquina",sencillo:"Control de sencillo",tickets:"Tickets de mantenimiento",prekit:"Pre-Kit de reposición",reportes:"Reportes de ventas",
 };
 const ROL_ICONO={admin:"🔐",abastecedor:"🔧",almacenero:"🏭",undefined:"👤"};
 const ROL_NOMBRE={admin:"Administrador",abastecedor:"Abastecedor",almacenero:"Almacenero"};
@@ -10780,7 +10998,7 @@ const GRUPOS=[
   {id:"g_productos",label:"Productos",icon:"product",hijos:[["productos","Productos y stock"],["lotes","Lotes y proveedores"],["proveedores","Proveedores"],["adminListasPrecios","Listas de precios"]]},
   {id:"g_movimientos",label:"Movimientos",icon:"transfer",hijos:[["traslados","Traslados"],["devoluciones","Devolución de productos"]]},
   {id:"g_ventas",label:"Ventas",icon:"chart",hijos:[["ventas","Ventas"],["ventasAtento","Importar Atento"],["reportes","Reportes"]]},
-  {id:"g_fotos",label:"Fotos de recarga",icon:"camera",hijos:[["planograma","Foto de recarga"],["fotosPorLeer","Fotos por leer"],["historialPlanogramas","Historial de planogramas"]]},
+  {id:"g_fotos",label:"Fotos de recarga",icon:"camera",hijos:[["planograma","Foto de recarga"],["fotosPorLeer","Fotos por leer"],["fechasAbastecimiento","Fechas de abastecimiento"],["historialPlanogramas","Historial de planogramas"]]},
   {id:"g_cobranzas",label:"Cobranzas",icon:"money",hijos:[["cobranzas","Cobranzas"],["sencillo","Control de sencillo"]]},
   {id:"g_pos",label:"POS",icon:"money",hijos:[["depositoPos","Depósito POS"],["contratosPos","Contratos POS"],["conciliacionNiubiz","Subir depósitos Niubiz"],["costoPosProductos","Costo POS por producto"]]},
   {id:"g_cafeteras",label:"Cafeteras",icon:"coffee",hijos:[["cafeteras","Control"],["ventasCafeteras","Ventas"]]},
@@ -10788,7 +11006,7 @@ const GRUPOS=[
 ];
 const MENU_AGRUPADO=[
   {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","horario"]},
-  {section:"Finanzas y control",items:["flujoCaja","estadoResultados","creditos","recomendaciones","cierreDia"]},
+  {section:"Finanzas y control",items:["flujoCaja","estadoResultados","boletasDiarias","creditos","recomendaciones","cierreDia"]},
   {section:"Operaciones",items:["g_maquinas","g_mantenimiento"]},
   {section:"Almacén",items:["g_productos","g_movimientos","repuestos"]},
   {section:"Ventas y cobros",items:["g_ventas","g_fotos","g_cobranzas","g_pos","devolucionesClientes","gastos"]},
@@ -10844,7 +11062,7 @@ function LectorFotosFondo({data,recargar}){
   return null;
 }
 // Pantallas donde se registra o sube información: con "Todas las zonas" piden elegir primero una zona
-const TABS_POR_ZONA=new Set(["stockMaquina","abastecimiento","prekit","tickets","productos","lotes","proveedores","adminListasPrecios","traslados","devoluciones","ventas","ventasAtento","planograma","fotosPorLeer","historialPlanogramas","cobranzas","sencillo","cafeteras","ventasCafeteras","repuestos","devolucionesClientes","gastos"]);
+const TABS_POR_ZONA=new Set(["stockMaquina","abastecimiento","prekit","tickets","productos","lotes","proveedores","adminListasPrecios","traslados","devoluciones","ventas","ventasAtento","planograma","fotosPorLeer","historialPlanogramas","fechasAbastecimiento","cobranzas","sencillo","cafeteras","ventasCafeteras","repuestos","devolucionesClientes","gastos"]);
 function SelectorZona({zonas,maquinas,valor,onChange,permitidas}){
   const [abierto,setAbierto]=useState(false);
   const ref=useRef(null);
@@ -11025,6 +11243,7 @@ export default function App(){
     case "ventasCafeteras": return <VentasCafeteras data={data} save={saveWrapped} del={delWrapped} esAdmin={esAdmin} sesionUsuario={sesionUsuario} maqsFiltro={maqsAsignadasHoy}/>;
     case "planograma": return <Planograma data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} maqsFiltro={maqsAsignadasHoy} maqInicial={maqFotoPre} onMaqInicialUsada={()=>setMaqFotoPre(null)} recargar={()=>loadAll(true)}/>;
     case "historialPlanogramas": return <HistorialPlanogramas data={data}/>;
+    case "fechasAbastecimiento": return <FechasAbastecimiento data={data}/>;
     case "lotes": return <LotesProveedores data={data} sesionUsuario={sesionUsuario} esAdmin={esAdmin} recargar={()=>loadAll(true)} vistaInicial={vistaLotes}/>;
     case "depositoPos": return <DepositoPOS data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario} dataAll={dataCruda}/>;
     case "costoPosProductos": return <CostoPosProductos data={data}/>;
@@ -11036,6 +11255,7 @@ export default function App(){
     case "listaPreciosCampo": return <ListaPreciosCampo data={data} maqsFiltro={maqsAsignadasHoy}/>;
     case "recomendaciones": return <Recomendaciones data={data} save={saveWrapped} sesionUsuario={sesionUsuario}/>;
     case "alertas": return <AlertasControl data={data}/>;
+    case "boletasDiarias": return <BoletasDiarias data={data} dataAll={dataCruda} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "creditos":     return esAdmin?<CreditosBancarios data={dataCruda} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>:null;
     case "zonas":        return <Zonas data={dataCruda} dataZ={data} save={saveWrapped} setZona={setZona}/>;
     case "estadoResultados": return <EstadoResultados data={data}/>;
