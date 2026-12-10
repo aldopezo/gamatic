@@ -932,6 +932,163 @@ function HistorialPlanogramas({data}){
   );
 }
 
+// ─── MAPA DE MÁQUINAS: ubicación de cada máquina en un mapa (OpenStreetMap + Leaflet, gratis) ───
+function parseCoordenadas(t){
+  let s=String(t||"").trim();if(!s)return null;
+  try{s=decodeURIComponent(s);}catch(e){/* se usa tal cual */}
+  const pats=[/@(-?\d+\.?\d*),\s*(-?\d+\.?\d*)/,/!3d(-?\d+\.?\d*)!4d(-?\d+\.?\d*)/,/[?&](?:q|ll|query|destination)=(-?\d+\.?\d*)[,\s+]+(-?\d+\.?\d*)/,/^\s*(-?\d+\.?\d*)\s*[,;\s]\s*(-?\d+\.?\d*)\s*$/];
+  for(const re of pats){const m=s.match(re);if(m){const la=+m[1],ln=+m[2];if(la>=-90&&la<=90&&ln>=-180&&ln<=180)return{lat:la,lng:ln};}}
+  return null;
+}
+function CampoCoordenadas({lat,lng,onChange}){
+  const [txt,setTxt]=useState("");const [msg,setMsg]=useState("");
+  const ok=lat!==""&&lat!=null&&lng!==""&&lng!=null;
+  const pegar=(v)=>{setTxt(v);const c=parseCoordenadas(v);if(c){onChange(String(c.lat),String(c.lng));setMsg("✓ Ubicación leída");}else setMsg(v.trim()?"No pude leer coordenadas. Si es un enlace corto (maps.app.goo.gl), ábrelo y copia la dirección completa del navegador, o en Google Maps haz clic derecho sobre el punto y copia las coordenadas.":"");};
+  const gps=()=>{
+    if(typeof navigator==="undefined"||!navigator.geolocation){setMsg("Este navegador no permite obtener la ubicación.");return;}
+    setMsg("Obteniendo ubicación…");
+    navigator.geolocation.getCurrentPosition(
+      (pos)=>{onChange(pos.coords.latitude.toFixed(6),pos.coords.longitude.toFixed(6));setMsg("✓ Ubicación actual tomada (precisión de unos "+Math.round(pos.coords.accuracy)+" m). Hazlo estando junto a la máquina.");},
+      ()=>setMsg("No se pudo obtener la ubicación: permite el acceso al GPS en el navegador."),
+      {enableHighAccuracy:true,timeout:15000});
+  };
+  return(
+    <div className="form-group">
+      <label>📍 Ubicación en el mapa {ok&&<span className="badge green">fijada</span>}</label>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:6}}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={gps}>📍 Usar mi ubicación actual</button>
+        {ok&&<a className="btn btn-secondary btn-sm" href={"https://www.google.com/maps?q="+lat+","+lng} target="_blank" rel="noopener noreferrer">Ver en Google Maps</a>}
+        {ok&&<button type="button" className="btn btn-secondary btn-sm" onClick={()=>{onChange("","");setMsg("");setTxt("");}}>Quitar</button>}
+      </div>
+      <input value={txt} onChange={e=>pegar(e.target.value)} placeholder="O pega un enlace de Google Maps o las coordenadas (-16.4090, -71.5375)"/>
+      {ok&&<div style={{fontSize:11,color:"var(--muted)",marginTop:4}}>Latitud {lat} · Longitud {lng}</div>}
+      {msg&&<div style={{fontSize:11,marginTop:4,color:msg.startsWith("✓")?"var(--green)":"var(--muted)"}}>{msg}</div>}
+    </div>
+  );
+}
+let _leafletP=null;
+function cargarLeaflet(){
+  if(typeof window==="undefined")return Promise.reject(new Error("Sin ventana"));
+  if(window.L&&window.L.map)return Promise.resolve(window.L);
+  if(_leafletP)return _leafletP;
+  _leafletP=new Promise((res,rej)=>{
+    const base="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/";
+    if(!document.getElementById("leaflet-css")){const l=document.createElement("link");l.id="leaflet-css";l.rel="stylesheet";l.href=base+"leaflet.min.css";document.head.appendChild(l);}
+    const sc=document.createElement("script");sc.src=base+"leaflet.min.js";
+    sc.onload=()=>{if(window.L&&window.L.map)res(window.L);else{_leafletP=null;rej(new Error("El mapa no se pudo iniciar"));}};
+    sc.onerror=()=>{_leafletP=null;rej(new Error("No se pudo descargar el mapa (revisa tu conexión)"));};
+    document.head.appendChild(sc);
+    setTimeout(()=>{if(!(window.L&&window.L.map)){_leafletP=null;rej(new Error("El mapa tardó demasiado en cargar"));}},10000);
+  });
+  return _leafletP;
+}
+const escHtml=(t)=>String(t==null?"":t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function MapaMaquinas({data,save}){
+  const hoy=ahoraLocal().fecha;
+  const divRef=useRef(null);const mapRef=useRef(null);const capaRef=useRef(null);const marcRef=useRef({});const ajusteRef=useRef("");
+  const [estado,setEstado]=useState("cargando");const [errMsg,setErrMsg]=useState("");
+  const [fijar,setFijar]=useState(null);
+  const nZonas=(data.zonas||[]).length;
+  const dias=(f)=>Math.max(0,Math.round((new Date(hoy+"T12:00:00")-new Date(f+"T12:00:00"))/86400000));
+  const num=(v)=>(v===null||v===undefined||v==="")?NaN:+v;
+  const info=(data.maquinas||[]).filter(m=>m.activa!==false).map(m=>{
+    const fs=[...(data.planogramas||[]).filter(p=>p.maquinaId===m.id).map(p=>p.fecha),...(data.recargas||[]).filter(r=>r.maquinaId===m.id).map(r=>r.fecha)].filter(Boolean).sort();
+    const ult=fs[fs.length-1]||null;const d=ult?dias(ult):null;
+    const esCaf=m.tipo==="cafetera";
+    const color=esCaf?"#2563eb":d===null?"#dc2626":d<=7?"#16a34a":d<=14?"#f59e0b":"#dc2626";
+    const la=num(m.lat),ln=num(m.lng);
+    return{m,ult,d,color,esCaf,la,ln,ok:Number.isFinite(la)&&Number.isFinite(ln)&&!(la===0&&ln===0)};
+  }).sort((a,b)=>(a.m.nombre||"").localeCompare(b.m.nombre||""));
+  const conMapa=info.filter(x=>x.ok),sinMapa=info.filter(x=>!x.ok);
+  const llave=JSON.stringify(info.map(x=>[x.m.id,x.m.nombre,x.la,x.ln,x.color,x.d]));
+  const llaveUbic=JSON.stringify(conMapa.map(x=>[x.m.id,x.la,x.ln]));
+  useEffect(()=>{
+    let vivo=true;
+    cargarLeaflet().then(L=>{
+      if(!vivo||!divRef.current)return;
+      if(!mapRef.current){
+        mapRef.current=L.map(divRef.current).setView([-16.4,-71.53],6);
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(mapRef.current);
+        capaRef.current=L.layerGroup().addTo(mapRef.current);
+      }
+      setEstado("listo");
+    }).catch(e=>{if(vivo){setEstado("error");setErrMsg(e.message||"Error");}});
+    return()=>{vivo=false;};
+  },[]);
+  useEffect(()=>()=>{if(mapRef.current){try{mapRef.current.remove();}catch(e){/* nada */}mapRef.current=null;}},[]);
+  useEffect(()=>{
+    if(estado!=="listo"||!mapRef.current||!capaRef.current||!window.L)return;
+    const L=window.L;const capa=capaRef.current;capa.clearLayers();marcRef.current={};const pts=[];
+    conMapa.forEach(x=>{
+      const hace=x.esCaf?"Cafetera":x.ult?"Último abastecimiento: "+fechaDMY(x.ult)+" (hace "+x.d+" día"+(x.d===1?"":"s")+")":"Sin abastecimientos registrados";
+      const html="<div style='min-width:170px'><strong>"+escHtml(x.m.nombre)+"</strong>"+(x.m.ubicacion?"<br>"+escHtml(x.m.ubicacion):"")+(nZonas>1&&x.m.zona?"<br><span style='color:#6b7280'>Zona: "+escHtml(x.m.zona)+"</span>":"")+"<br>"+escHtml(hace)+"<br><a href='https://www.google.com/maps?q="+x.la+","+x.ln+"' target='_blank' rel='noopener noreferrer'>Abrir en Google Maps</a></div>";
+      const mk=L.circleMarker([x.la,x.ln],{radius:11,color:"#ffffff",weight:3,fillColor:x.color,fillOpacity:1}).addTo(capa);
+      mk.bindTooltip(escHtml(x.m.nombre),{permanent:true,direction:"top",offset:[0,-10],className:"mapa-etiqueta"});
+      mk.bindPopup(html);
+      marcRef.current[x.m.id]=mk;pts.push([x.la,x.ln]);
+    });
+    if(ajusteRef.current!==llaveUbic){
+      ajusteRef.current=llaveUbic;
+      if(pts.length>1)mapRef.current.fitBounds(pts,{padding:[40,40],maxZoom:15});
+      else if(pts.length===1)mapRef.current.setView(pts[0],15);
+    }
+    setTimeout(()=>{if(mapRef.current)mapRef.current.invalidateSize();},60);
+  },[estado,llave]);
+  const ir=(x)=>{if(!mapRef.current||!x.ok)return;mapRef.current.setView([x.la,x.ln],17);const mk=marcRef.current[x.m.id];if(mk)mk.openPopup();};
+  const guardar=async()=>{
+    const f=fijar;if(!f)return;
+    const vacio=f.lat===""||f.lng==="";
+    await save("maquinas",f.m.id,{...f.m,lat:vacio?null:+f.lat,lng:vacio?null:+f.lng});
+    setFijar(null);
+  };
+  const badgeD=(x)=>x.esCaf?<span className="badge">Cafetera</span>:x.d===null?<span className="badge red">Sin abastecer</span>:x.d===0?<span className="badge green">Hoy</span>:<span className={"badge "+(x.d<=7?"green":x.d<=14?"amber":"red")}>hace {x.d} d</span>;
+  return(
+    <div>
+      <style>{".mapa-etiqueta{background:rgba(255,255,255,.93);border:none;box-shadow:0 1px 4px rgba(0,0,0,.3);font-weight:700;font-size:11px;padding:1px 6px;color:#111}.mapa-etiqueta:before{display:none}"}</style>
+      <div style={{fontSize:12,color:"var(--muted)",marginBottom:10}}>Muestra dónde está cada máquina. Las máquinas no se mueven, así que el mapa siempre refleja la ubicación guardada: cuando registras una máquina nueva con su ubicación (en <strong>Máquinas</strong>), aparece sola aquí. El color indica cuándo se abasteció por última vez.</div>
+      <div style={{display:"flex",gap:14,flexWrap:"wrap",alignItems:"flex-start"}}>
+        <div style={{flex:"2 1 460px",minWidth:280}}>
+          <div className="section" style={{padding:0,overflow:"hidden"}}>
+            <div ref={divRef} style={{height:480,width:"100%",background:"#e5e7eb"}}/>
+            {estado==="cargando"&&<div style={{padding:12,fontSize:12,color:"var(--muted)"}}>Cargando mapa…</div>}
+            {estado==="error"&&<div style={{padding:12,fontSize:12,color:"var(--red)"}}>⚠️ {errMsg}. Mientras tanto puedes abrir cada máquina en Google Maps desde la lista.</div>}
+            <div style={{padding:"8px 14px",fontSize:11,color:"var(--muted)",display:"flex",gap:12,flexWrap:"wrap"}}>
+              <span><span style={{color:"#16a34a"}}>●</span> abastecida hace 7 días o menos</span><span><span style={{color:"#f59e0b"}}>●</span> 8 a 14 días</span><span><span style={{color:"#dc2626"}}>●</span> más de 14 días o sin registro</span><span><span style={{color:"#2563eb"}}>●</span> cafetera</span>
+            </div>
+          </div>
+        </div>
+        <div style={{flex:"1 1 280px",minWidth:260}}>
+          <div className="section">
+            <div className="section-header"><h3>Máquinas ({info.length})</h3></div>
+            <div style={{maxHeight:480,overflow:"auto"}}>
+              {info.length===0&&<div style={{padding:16,color:"var(--muted)",fontSize:12}}>No hay máquinas</div>}
+              {info.map(x=>(
+                <div key={x.m.id} style={{padding:"9px 14px",borderBottom:"1px solid var(--border)",display:"flex",gap:8,alignItems:"center"}}>
+                  <div style={{flex:1,minWidth:0,cursor:x.ok?"pointer":"default"}} onClick={()=>ir(x)}>
+                    <div style={{fontWeight:700,fontSize:13}}><span style={{color:x.ok?x.color:"#9ca3af"}}>●</span> {x.m.nombre}</div>
+                    <div style={{fontSize:11,color:"var(--muted)"}}>{x.m.ubicacion||"Sin ubicación escrita"}{nZonas>1&&x.m.zona?" · "+x.m.zona:""}</div>
+                    <div style={{marginTop:3}}>{badgeD(x)}{!x.ok&&<span className="badge" style={{marginLeft:4}}>Sin ubicación en el mapa</span>}</div>
+                  </div>
+                  <button className="btn btn-secondary btn-sm" onClick={()=>setFijar({m:x.m,lat:x.ok?String(x.la):"",lng:x.ok?String(x.ln):""})}>{x.ok?"Cambiar":"Fijar"}</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+      {sinMapa.length>0&&<div className="info-box" style={{fontSize:12,marginTop:10}}>📍 {sinMapa.length} máquina{sinMapa.length===1?"":"s"} aún no tiene{sinMapa.length===1?"":"n"} ubicación en el mapa. Pulsa <strong>Fijar</strong> en la lista (o edítala en <strong>Máquinas</strong>) y usa «Usar mi ubicación actual» estando junto a la máquina, o pega el enlace de Google Maps.</div>}
+      {fijar&&<div className="modal-overlay"><div className="modal" style={{maxWidth:520}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}><h3 style={{margin:0}}>Ubicación de {fijar.m.nombre}</h3><CloseBtn onClick={()=>setFijar(null)}/></div>
+        <CampoCoordenadas lat={fijar.lat} lng={fijar.lng} onChange={(la,ln)=>setFijar(f=>({...f,lat:la,lng:ln}))}/>
+        <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:10}}>
+          <button className="btn btn-secondary" onClick={()=>setFijar(null)}>Cancelar</button>
+          <button className="btn btn-primary" onClick={guardar}>Guardar ubicación</button>
+        </div>
+      </div></div>}
+    </div>
+  );
+}
+
 // ─── FECHAS DE ABASTECIMIENTO: cuándo se abasteció cada máquina (fotos de recarga + registros manuales) ───
 function FechasAbastecimiento({data}){
   const hoy=ahoraLocal().fecha;
@@ -4012,7 +4169,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
     await save("contratosPos",id,{id,nombre:nuevoPos.nombre.trim(),proveedor:nuevoPos.proveedor.trim(),idAfiliacion:"",tasaNacional:n(nuevoPos.tasa),tasaForaneaVisa:n(nuevoPos.tasa),tasaForaneaMc:n(nuevoPos.tasa),fijoOperacion:n(nuevoPos.fijo),alquilerMensual:n(nuevoPos.alquiler),igv:n(nuevoPos.igv),principal:false,activo:true,notas:""});
     setForm(f=>({...f,conPos:true,contratoPosId:id}));setNuevoPos(null);notificar("POS creado y asignado a esta máquina");
   };
-  const EF={zona:"",nombre:"",ubicacion:"",alquiler:"",comercioAtento:"",conPos:false,comisionPos:String(COMISION_POS_DEFECTO),contratoPosId:"",simMensual:"20",pagoPos:"",pagoTelemetria:"",fechaInversion:"",margenGanancia:"40",costoInversion:"",tipo:"expendedora",activa:true};const [form,setForm]=useState(EF);
+  const EF={zona:"",nombre:"",ubicacion:"",alquiler:"",comercioAtento:"",conPos:false,comisionPos:String(COMISION_POS_DEFECTO),contratoPosId:"",simMensual:"20",pagoPos:"",pagoTelemetria:"",fechaInversion:"",lat:"",lng:"",margenGanancia:"40",costoInversion:"",tipo:"expendedora",activa:true};const [form,setForm]=useState(EF);
   const doSave=async()=>{
     if(!form.nombre||(form.activa&&!form.ubicacion))return;
     if((data.zonas||[]).length>0&&!form.zona){alert("Elige la zona de operación de la máquina.");return;}
@@ -4024,8 +4181,8 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
       if((data.cafeteras||[]).some(c=>c.maquinaId===maqId))return;
       const cid=uid();await save("cafeteras",cid,{id:cid,nombre:String(form.nombre).trim(),ubicacion:form.ubicacion,maquinaId:maqId,insumosPendientes:true,margenGanancia:100,creadoEn:today()});
     };
-    if(editando)await save("maquinas",editando.id,{...editando,zona:form.zona||editando.zona||ZONA_DEF,tipo:form.tipo||"expendedora",activa:!!form.activa,nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,simMensual:form.simMensual===""?20:+form.simMensual,pagoPos:+form.pagoPos||0,pagoTelemetria:+form.pagoTelemetria||0,fechaInversion:form.fechaInversion||null});
-    else{const id=uid();await save("maquinas",id,{id,...(form.zona?{zona:form.zona}:{}),tipo:form.tipo||"expendedora",nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,simMensual:form.simMensual===""?20:+form.simMensual,pagoPos:+form.pagoPos||0,pagoTelemetria:+form.pagoTelemetria||0,fechaInversion:form.fechaInversion||null,activa:!!form.activa});if(quiereCafetera)await crearCafetera(id);}
+    if(editando)await save("maquinas",editando.id,{...editando,zona:form.zona||editando.zona||ZONA_DEF,tipo:form.tipo||"expendedora",activa:!!form.activa,nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,simMensual:form.simMensual===""?20:+form.simMensual,pagoPos:+form.pagoPos||0,pagoTelemetria:+form.pagoTelemetria||0,fechaInversion:form.fechaInversion||null,lat:form.lat===""||form.lat==null?null:+form.lat,lng:form.lng===""||form.lng==null?null:+form.lng});
+    else{const id=uid();await save("maquinas",id,{id,...(form.zona?{zona:form.zona}:{}),tipo:form.tipo||"expendedora",nombre:form.nombre,ubicacion:form.ubicacion,alquiler:+form.alquiler,comercioAtento:form.comercioAtento||"",conPos:!!form.conPos,comisionPos:form.conPos?(+form.comisionPos||0):0,contratoPosId:form.conPos?(form.contratoPosId||null):null,margenGanancia:form.margenGanancia===""?40:+form.margenGanancia,costoInversion:+form.costoInversion||0,simMensual:form.simMensual===""?20:+form.simMensual,pagoPos:+form.pagoPos||0,pagoTelemetria:+form.pagoTelemetria||0,fechaInversion:form.fechaInversion||null,lat:form.lat===""||form.lat==null?null:+form.lat,lng:form.lng===""||form.lng==null?null:+form.lng,activa:!!form.activa});if(quiereCafetera)await crearCafetera(id);}
     if(maqExistente&&quiereCafetera){
       const cafV=(data.cafeteras||[]).find(c=>c.maquinaId===maqExistente.id);
       if(cafV)await save("cafeteras",cafV.id,{...cafV,nombre:String(form.nombre).trim(),ubicacion:form.ubicacion});
@@ -4086,7 +4243,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
             <td><div onClick={()=>save("maquinas",m.id,{...m,conPos:!m.conPos,comisionPos:!m.conPos?(+m.comisionPos||COMISION_POS_DEFECTO):(+m.comisionPos||0)})} title="Toca para cambiar entre Con POS y Sin POS" style={{cursor:"pointer",display:"inline-block"}}>{m.conPos?<span className="badge blue">POS {+m.comisionPos||0}%</span>:<span className="badge" style={{opacity:.7}}>Sin POS</span>}</div></td>
             <td><div onClick={()=>setConfirmEstado(m)} style={{display:"inline-flex",alignItems:"center",gap:5,cursor:"pointer",padding:"3px 9px",borderRadius:20,fontSize:10,fontWeight:700,userSelect:"none",background:m.activa?"rgba(16,185,129,.15)":"rgba(239,68,68,.15)",color:m.activa?"var(--green)":"var(--red)"}}><span style={{width:6,height:6,borderRadius:"50%",background:m.activa?"var(--green)":"var(--red)",display:"inline-block"}}/>{m.activa?"Trabajando":"Parada"}</div></td>
             <td><div style={{display:"flex",gap:5}}>
-              <button className="btn btn-secondary btn-sm" onClick={()=>{setForm({zona:m.zona||ZONA_DEF,nombre:m.nombre,ubicacion:m.ubicacion,alquiler:String(m.alquiler),comercioAtento:m.comercioAtento||"",conPos:!!m.conPos,comisionPos:String(m.comisionPos||COMISION_POS_DEFECTO),contratoPosId:m.contratoPosId||"",margenGanancia:String(m.margenGanancia!=null?m.margenGanancia:40),costoInversion:m.costoInversion?String(m.costoInversion):"",simMensual:String(m.simMensual!=null?m.simMensual:20),pagoPos:m.pagoPos?String(m.pagoPos):"",pagoTelemetria:m.pagoTelemetria?String(m.pagoTelemetria):"",fechaInversion:m.fechaInversion||"",tipo:m.tipo||((data.cafeteras||[]).some(c=>c.maquinaId===m.id)?"cafetera":"expendedora"),activa:m.activa!==false});setEditando(m);setModal(true);}}><Icon name="edit" size={12}/> Editar</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>{setForm({zona:m.zona||ZONA_DEF,nombre:m.nombre,ubicacion:m.ubicacion,alquiler:String(m.alquiler),comercioAtento:m.comercioAtento||"",conPos:!!m.conPos,comisionPos:String(m.comisionPos||COMISION_POS_DEFECTO),contratoPosId:m.contratoPosId||"",margenGanancia:String(m.margenGanancia!=null?m.margenGanancia:40),costoInversion:m.costoInversion?String(m.costoInversion):"",simMensual:String(m.simMensual!=null?m.simMensual:20),pagoPos:m.pagoPos?String(m.pagoPos):"",pagoTelemetria:m.pagoTelemetria?String(m.pagoTelemetria):"",fechaInversion:m.fechaInversion||"",lat:m.lat!=null?String(m.lat):"",lng:m.lng!=null?String(m.lng):"",tipo:m.tipo||((data.cafeteras||[]).some(c=>c.maquinaId===m.id)?"cafetera":"expendedora"),activa:m.activa!==false});setEditando(m);setModal(true);}}><Icon name="edit" size={12}/> Editar</button>
               {!soloEditar&&<button className="btn btn-danger btn-sm" onClick={()=>setConfirmDel(m)}><Icon name="trash" size={12}/></button>}
             </div></td>
           </tr>))}</tbody>
@@ -4106,6 +4263,7 @@ function Maquinas({data,save,del,esAdmin,esAbastecedor=false,soloEditar=false}){
         </div>
         {(data.zonas||[]).length>0&&<div className="form-group"><label>Zona de operación *</label><select value={form.zona||""} onChange={e=>setForm({...form,zona:e.target.value})} style={!form.zona?{borderColor:"var(--red)"}:undefined}><option value="">Elegir zona…</option>{data.zonas.map(z=><option key={z.id} value={z.nombre}>{z.nombre}</option>)}</select><div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>La máquina solo aparece y trabaja dentro de esta zona.</div></div>}
         <div className="form-group"><label>Ubicación{!form.activa&&" (opcional mientras esté parada)"}</label><input value={form.ubicacion} onChange={e=>setForm({...form,ubicacion:e.target.value})} placeholder={form.activa?"Ej: CC Real Plaza - Piso 2":"Por definir"}/></div>
+        <CampoCoordenadas lat={form.lat} lng={form.lng} onChange={(la,ln)=>setForm(f=>({...f,lat:la,lng:ln}))}/>
         <div className="form-group"><label>Alquiler mensual (S/)</label><input type="number" step="0.01" value={form.alquiler} onChange={e=>setForm({...form,alquiler:e.target.value})}/></div>
         <div className="form-group"><label>Costo de la máquina / inversión (S/)</label><input type="number" step="0.01" min="0" value={form.costoInversion} onChange={e=>setForm({...form,costoInversion:e.target.value})} placeholder="Lo que costó comprar e instalar la máquina"/>
           <div style={{fontSize:11,color:"var(--muted)",marginTop:4}}>Sirve para calcular en cuántos meses se recupera la inversión (se ve en Rentabilidad).</div></div>
@@ -10913,6 +11071,7 @@ const ADMIN_NAV=[
   {id:"zonas",label:"Zonas",icon:"machine"},
   {id:"recomendaciones",label:"Recomendaciones",icon:"bolt"},
   {id:"horario",label:"Horario semanal",icon:"calendar"},
+  {id:"mapaMaquinas",label:"Mapa de máquinas",icon:"machine"},
   {section:"Catálogo"},
   {id:"productos",label:"Productos y stock",icon:"product"},
   {id:"proveedores",label:"Proveedores",icon:"supplier"},
@@ -10980,7 +11139,7 @@ const ALMACENERO_NAV=[
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
 ];
 const TITLES={
-  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",zonas:"Zonas de operación",creditos:"Créditos bancarios",boletasDiarias:"Boletas diarias",alertas:"Alertas de control",horario:"Horario semanal",mihorario:"Mi horario",
+  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",zonas:"Zonas de operación",creditos:"Créditos bancarios",boletasDiarias:"Boletas diarias",alertas:"Alertas de control",horario:"Horario semanal",mapaMaquinas:"Mapa de máquinas",mihorario:"Mi horario",
   gastos:"Salidas de efectivo",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
@@ -11005,7 +11164,7 @@ const GRUPOS=[
   {id:"g_equipo",label:"Equipo",icon:"users",hijos:[["gestionUsuarios","Personal y usuarios"],["gestionRoles","Roles y permisos"]]},
 ];
 const MENU_AGRUPADO=[
-  {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","horario"]},
+  {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","horario","mapaMaquinas"]},
   {section:"Finanzas y control",items:["flujoCaja","estadoResultados","boletasDiarias","creditos","recomendaciones","cierreDia"]},
   {section:"Operaciones",items:["g_maquinas","g_mantenimiento"]},
   {section:"Almacén",items:["g_productos","g_movimientos","repuestos"]},
@@ -11262,6 +11421,7 @@ export default function App(){
     case "flujoCaja": return <FlujoCaja data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "rentabilidad": return <Rentabilidad data={data} maqsFiltro={maqsAsignadasHoy} recargar={()=>loadAll(true)}/>;
     case "horario":      return <HorarioAdmin data={data} save={saveWrapped}/>;
+    case "mapaMaquinas": return <MapaMaquinas data={data} save={saveWrapped}/>;
     case "mihorario":    return <MiHorario data={data} save={saveWrapped} puedeComentarMaq={esAbastecedor||esAdmin} sesionUsuario={sesionUsuario}/>;
     case "gastos":       return <GastosAdicionales data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
     case "productos":    return <Productos data={data} save={saveWrapped} del={delWrapped} soloEditar={esAlmacenero} recargar={()=>loadAll(true)} usuarioNombre={sesionUsuario?.nombre||""}/>;
