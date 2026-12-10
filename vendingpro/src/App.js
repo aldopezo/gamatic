@@ -1049,7 +1049,7 @@ function MapaMaquinas({data,save}){
       <div style={{display:"flex",gap:14,flexWrap:"wrap",alignItems:"flex-start"}}>
         <div style={{flex:"2 1 460px",minWidth:280}}>
           <div className="section" style={{padding:0,overflow:"hidden"}}>
-            <div ref={divRef} style={{height:480,width:"100%",background:"#e5e7eb"}}/>
+            <div ref={divRef} style={{height:480,width:"100%",background:"#e5e7eb",position:"relative",zIndex:0,isolation:"isolate"}}/>
             {estado==="cargando"&&<div style={{padding:12,fontSize:12,color:"var(--muted)"}}>Cargando mapa…</div>}
             {estado==="error"&&<div style={{padding:12,fontSize:12,color:"var(--red)"}}>⚠️ {errMsg}. Mientras tanto puedes abrir cada máquina en Google Maps desde la lista.</div>}
             <div style={{padding:"8px 14px",fontSize:11,color:"var(--muted)",display:"flex",gap:12,flexWrap:"wrap"}}>
