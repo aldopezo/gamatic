@@ -5048,6 +5048,7 @@ const DL={lunes:"Lun",martes:"Mar",miercoles:"Mié",jueves:"Jue",viernes:"Vie",s
 // horario/{dia} = { asignaciones: { usuarioId: { maquinas:[maqId,...], comentario:"" } }, mensajeGeneral:"" }
 
 function HorarioAdmin({data,save}){
+  const [verMapa,setVerMapa]=useState(false);
   const [modalUsuario,setModalUsuario]=useState(null); // {usuarioId, dia}
   const [selMaqs,setSelMaqs]=useState([]);
   const [comentario,setComentario]=useState("");
@@ -5102,9 +5103,11 @@ function HorarioAdmin({data,save}){
   return(
     <div>
       {/* Info */}
-      <div style={{background:"rgba(59,130,246,.06)",border:"1px solid rgba(59,130,246,.2)",borderRadius:10,padding:"11px 14px",fontSize:12,marginBottom:16,color:"var(--muted)"}}>
-        <strong style={{color:"var(--accent2)"}}>📅 Horario semanal</strong> — Asigna las máquinas que debe visitar cada usuario por día. Cada usuario solo verá sus máquinas asignadas al iniciar sesión.
+      <div style={{background:"rgba(59,130,246,.06)",border:"1px solid rgba(59,130,246,.2)",borderRadius:10,padding:"11px 14px",fontSize:12,marginBottom:16,color:"var(--muted)",display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
+        <div><strong style={{color:"var(--accent2)"}}>📅 Horario semanal</strong> — Asigna las máquinas que debe visitar cada usuario por día. Cada usuario solo verá sus máquinas asignadas al iniciar sesión.</div>
+        <button className="btn btn-secondary btn-sm" onClick={()=>setVerMapa(v=>!v)}>{verMapa?"🗺️ Ocultar mapa":"🗺️ Ver mapa"}</button>
       </div>
+      {verMapa&&<div style={{marginBottom:16}}><MapaMaquinas data={data} save={save}/></div>}
 
       {/* Grid: filas=usuarios, columnas=días */}
       {usuariosActivos.length===0
@@ -11071,7 +11074,6 @@ const ADMIN_NAV=[
   {id:"zonas",label:"Zonas",icon:"machine"},
   {id:"recomendaciones",label:"Recomendaciones",icon:"bolt"},
   {id:"horario",label:"Horario semanal",icon:"calendar"},
-  {id:"mapaMaquinas",label:"Mapa de máquinas",icon:"machine"},
   {section:"Catálogo"},
   {id:"productos",label:"Productos y stock",icon:"product"},
   {id:"proveedores",label:"Proveedores",icon:"supplier"},
@@ -11164,7 +11166,7 @@ const GRUPOS=[
   {id:"g_equipo",label:"Equipo",icon:"users",hijos:[["gestionUsuarios","Personal y usuarios"],["gestionRoles","Roles y permisos"]]},
 ];
 const MENU_AGRUPADO=[
-  {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","horario","mapaMaquinas"]},
+  {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","horario"]},
   {section:"Finanzas y control",items:["flujoCaja","estadoResultados","boletasDiarias","creditos","recomendaciones","cierreDia"]},
   {section:"Operaciones",items:["g_maquinas","g_mantenimiento"]},
   {section:"Almacén",items:["g_productos","g_movimientos","repuestos"]},
