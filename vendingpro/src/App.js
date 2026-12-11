@@ -3361,10 +3361,50 @@ function BoletasDiarias({data,dataAll=null,save,del,sesionUsuario=null}){
     setDlg(null);notificar("Boletas del "+fechaDMY(f.fecha)+" marcadas como emitidas");
   };
   const deshacer=async(f)=>{if(!window.confirm("¿Marcar estas boletas como NO emitidas?"))return;await del("boletasDiarias",f.id);};
-  const csv=()=>{
-    const l=["Fecha,Zona,Boleta,Total (con IGV),Valor de venta,IGV 18%,Cliente"];
-    pend.slice().reverse().forEach(f=>f.partes.forEach((p,i)=>l.push([f.fecha,f.zona,(i+1)+" de "+f.partes.length,p.toFixed(2),(p/1.18).toFixed(2),igv(p).toFixed(2),"CLIENTES VARIOS (sin nombre)"].join(","))));
-    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["﻿"+l.join("\n")],{type:"text/csv"}));a.download="boletas_pendientes_"+desde+"_"+hasta+".csv";a.click();
+  // Reporte: una fila por boleta de los días que se ven en la lista (por emitir o todas, según el filtro)
+  const reporteFilas=()=>{
+    const r=[];
+    lista.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.zona.localeCompare(b.zona)).forEach(f=>f.partes.forEach((p,i)=>r.push({
+      fecha:f.fecha,zona:f.zona,bol:(i+1)+" de "+f.partes.length,valor:Math.round(p/1.18*100)/100,igv:igv(p),total:p,
+      estado:f.emitida?(f.cambio?"Emitida (cambió el monto)":"Emitida"):"Pendiente",serie:(f.r&&f.r.series)||"",emision:(f.r&&f.r.fechaEmision)||""})));
+    return r;
+  };
+  const tituloReporte=()=>"Rango de ventas: "+fechaDMY(desde)+" al "+fechaDMY(hasta)+(zonaAct?" · Zona: "+zonaAct:"")+" · "+(ver==="pend"?"Solo por emitir":"Todos los días")+" · Tope por boleta S/ "+(+tope).toFixed(2);
+  const excel=async()=>{
+    try{
+      const X=await cargarXLSX();const rows=reporteFilas();
+      if(!rows.length){notificar("No hay boletas en este rango","error");return;}
+      const n=rows.length;const sv=rows.reduce((a,r)=>a+r.valor,0),si=rows.reduce((a,r)=>a+r.igv,0),st=rows.reduce((a,r)=>a+r.total,0);
+      const r2=(x)=>Math.round(x*100)/100;
+      const aoa=[["Reporte de boletas diarias — clientes varios (sin nombre)"],[tituloReporte()],[],["Fecha de venta","Zona","Boleta del día","Valor de venta","IGV 18%","Total","Cliente","Estado","Serie y número","Fecha de emisión"]];
+      rows.forEach(r=>aoa.push([fechaDMY(r.fecha),r.zona,r.bol,r.valor,r.igv,r.total,"CLIENTES VARIOS",r.estado,r.serie,r.emision?fechaDMY(r.emision):""]));
+      aoa.push([]);
+      aoa.push(["TOTAL",n+" boletas","",{t:"n",v:r2(sv),f:"SUM(D5:D"+(4+n)+")"},{t:"n",v:r2(si),f:"SUM(E5:E"+(4+n)+")"},{t:"n",v:r2(st),f:"SUM(F5:F"+(4+n)+")"}]);
+      const ws=X.utils.aoa_to_sheet(aoa);
+      ws["!cols"]=[{wch:14},{wch:14},{wch:14},{wch:14},{wch:11},{wch:11},{wch:18},{wch:24},{wch:24},{wch:16}];
+      for(let r=5;r<=6+n;r++)["D","E","F"].forEach(c=>{if(ws[c+r])ws[c+r].z="#,##0.00";});
+      const dias=[["Fecha de venta","Zona","Vendido (con IGV)","N.º de boletas","Estado","Serie y número"]];
+      lista.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.zona.localeCompare(b.zona)).forEach(f=>dias.push([fechaDMY(f.fecha),f.zona,f.monto,f.partes.length,f.emitida?(f.cambio?"Emitida (cambió el monto)":"Emitida"):"Pendiente",(f.r&&f.r.series)||""]));
+      const ws2=X.utils.aoa_to_sheet(dias);ws2["!cols"]=[{wch:14},{wch:14},{wch:18},{wch:14},{wch:24},{wch:24}];
+      const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Boletas");X.utils.book_append_sheet(wb,ws2,"Resumen por día");
+      X.writeFile(wb,"boletas_diarias_"+desde+"_"+hasta+".xlsx");
+      notificar("Reporte de Excel descargado");
+    }catch(err){notificar("No se pudo crear el Excel: "+(err.message||err),"error");}
+  };
+  const imprimir=()=>{
+    const rows=reporteFilas();
+    if(!rows.length){notificar("No hay boletas en este rango","error");return;}
+    const w=window.open("","_blank");
+    if(!w){notificar("Permite las ventanas emergentes del navegador para imprimir","error");return;}
+    const e=escHtml,m2=(x)=>(+x||0).toFixed(2);
+    const sv=rows.reduce((a,r)=>a+r.valor,0),si=rows.reduce((a,r)=>a+r.igv,0),st=rows.reduce((a,r)=>a+r.total,0);
+    const tr=rows.map(r=>"<tr><td>"+e(fechaDMY(r.fecha))+"</td><td>"+e(r.zona)+"</td><td>"+e(r.bol)+"</td><td class='n'>"+m2(r.valor)+"</td><td class='n'>"+m2(r.igv)+"</td><td class='n'><strong>"+m2(r.total)+"</strong></td><td>"+e(r.estado)+"</td><td>"+e(r.serie)+"</td></tr>").join("");
+    const html="<!doctype html><html><head><meta charset='utf-8'><title>Boletas diarias</title><style>body{font-family:Arial,sans-serif;font-size:12px;margin:24px;color:#111}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 12px;color:#555}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:5px 7px;text-align:left}th{background:#f1f1f1}.n{text-align:right}tfoot td{font-weight:700;background:#f7f7f7}@media print{body{margin:10mm}}</style></head><body>"
+      +"<h1>Reporte de boletas diarias — clientes varios (sin nombre)</h1><p>"+e(tituloReporte())+"</p>"
+      +"<table><thead><tr><th>Fecha de venta</th><th>Zona</th><th>Boleta</th><th class='n'>Valor de venta</th><th class='n'>IGV 18%</th><th class='n'>Total</th><th>Estado</th><th>Serie y número</th></tr></thead><tbody>"+tr+"</tbody>"
+      +"<tfoot><tr><td colspan='3'>TOTAL ("+rows.length+" boletas)</td><td class='n'>"+m2(sv)+"</td><td class='n'>"+m2(si)+"</td><td class='n'>"+m2(st)+"</td><td colspan='2'></td></tr></tfoot></table>"
+      +"<p style='margin-top:14px;font-size:11px'>Generado el "+e(fechaDMY(hoy))+" desde GAMATIC.</p></body></html>";
+    w.document.write(html);w.document.close();w.focus();setTimeout(()=>{try{w.print();}catch(_){/* nada */}},400);
   };
   return(
     <div>
@@ -3375,7 +3415,7 @@ function BoletasDiarias({data,dataAll=null,save,del,sesionUsuario=null}){
         <div className="card"><div className="card-label">IGV (18%) por emitir</div><div className="card-value red">{fm(igv(totPend))}</div></div>
       </div>
       <div className="section">
-        <div className="section-header"><h3>Boletas diarias sin nombre</h3><button className="btn btn-secondary btn-sm" onClick={csv} disabled={!pend.length}>⬇ Pendientes (CSV)</button></div>
+        <div className="section-header"><h3>Boletas diarias sin nombre</h3><div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button className="btn btn-secondary btn-sm" onClick={excel} disabled={!lista.length}>📊 Reporte Excel</button><button className="btn btn-secondary btn-sm" onClick={imprimir} disabled={!lista.length}>🖨️ Imprimir / PDF</button></div></div>
         <div style={{fontSize:12,color:"var(--muted)",lineHeight:1.6,marginBottom:10}}>Cada día se suma lo vendido por zona y se divide en boletas a «clientes varios» (sin nombre) de hasta el tope. Emítelas en SUNAT (SOL o tu facturador) y aquí marca el día como emitido para llevar el control. Los montos incluyen el IGV de 18%.</div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10,alignItems:"end",marginBottom:12}}>
           <div className="form-group" style={{margin:0}}><label>Tope por boleta (S/)</label><input type="number" min="1" value={tope} onChange={e=>setTope(+e.target.value||TOPE_BOLETA_DEF)}/></div>
