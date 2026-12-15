@@ -468,10 +468,14 @@ function useFirebase(){
           asignaciones:val.asignaciones||{},
           mensaje_general:val.mensajeGeneral||val.mensaje_general||'',
         };
-        await supabase.from('horario').upsert(row,{onConflict:'dia'});
+        const {error:erH}=await supabase.from('horario').upsert(row,{onConflict:'dia'});
+        if(erH){console.error('Error guardando horario:',erH);notificar('No se pudo guardar: '+erH.message,'error');}
       }else{
         const row=toSnake({...val,id});
-        await supabase.from(table).upsert(row,{onConflict:'id'});
+        // Las columnas de fecha no aceptan texto vacío: se guardan como nulas
+        Object.keys(row).forEach(k=>{if(row[k]===''&&(k==='fecha'||k.startsWith('fecha_')||k.endsWith('_fecha')))row[k]=null;});
+        const {error:erS}=await supabase.from(table).upsert(row,{onConflict:'id'});
+        if(erS){console.error('Error guardando en '+table+':',erS);notificar('No se pudo guardar ('+table+'): '+(erS.message||'error'),'error');}
       }
       await loadAll(true);
     }catch(err){
@@ -6134,8 +6138,8 @@ function Tickets({data,save,del,esAdmin=false}){
 
   const doSave=async()=>{
     if(!form.maquinaId||!form.descripcion)return;
-    if(editando)await save("tickets",editando.id,{...editando,...form});
-    else{const id=uid();await save("tickets",id,{id,...form});}
+    if(editando)await save("tickets",editando.id,{...editando,...form,fechaResolucion:form.fechaResolucion||null});
+    else{const id=uid();await save("tickets",id,{id,...form,fechaResolucion:form.fechaResolucion||null});}
     setModal(false);setForm(EF);setEditando(null);
   };
   const abrirEditar=(t)=>{setForm({maquinaId:t.maquinaId,tipo:t.tipo,descripcion:t.descripcion,prioridad:t.prioridad,estado:t.estado,fecha:t.fecha,fechaResolucion:t.fechaResolucion||"",notas:t.notas||""});setEditando(t);setModal(true);};
