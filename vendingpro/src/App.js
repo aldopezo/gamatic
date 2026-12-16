@@ -7578,7 +7578,10 @@ function AdminListasPrecios({data,save,del}){
 // ═══════════════════════════════════════════════════════════════════════════════
 function ListaPreciosCampo({data,maqsFiltro=null}){
   const [maqId,setMaqId]=useState("");
+  const [q,setQ]=useState("");
+  const norm=(t)=>String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
   const productos=[...data.productos].sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  const productosVis=q.trim()?productos.filter(p=>norm(p.nombre+" "+(p.proveedor||"")).includes(norm(q.trim()))):productos;
 
   // Máquinas disponibles (filtradas por asignación del día si aplica)
   const maqsDisp=data.maquinas.filter(m=>m.activa&&(!maqsFiltro||maqsFiltro.includes(m.id)));
@@ -7634,10 +7637,16 @@ function ListaPreciosCampo({data,maqsFiltro=null}){
               }
             </div>
           </div>
+          <div style={{padding:"0 16px 10px",display:"flex",alignItems:"center",gap:8}}>
+            <input value={q} onChange={e=>setQ(e.target.value)} placeholder="🔍 Buscar producto o proveedor…" style={{flex:1,minWidth:0}}/>
+            {q&&<button className="btn btn-secondary btn-sm" onClick={()=>setQ("")}>Limpiar</button>}
+          </div>
+          {q.trim()&&<div style={{padding:"0 16px 8px",fontSize:11,color:"var(--muted)"}}>{productosVis.length} de {productos.length} productos</div>}
           <div className="table-wrap"><table>
             <thead><tr><th>Producto</th><th>Proveedor</th><th style={{color:"var(--accent)"}}>Precio</th>{lista&&<th style={{color:"var(--muted)"}}>Precio base</th>}</tr></thead>
             <tbody>
-              {productos.map(p=>{
+              {productosVis.length===0&&<tr><td colSpan={lista?4:3} style={{padding:20,textAlign:"center",color:"var(--muted)"}}>No hay productos que coincidan con «{q}»</td></tr>}
+              {productosVis.map(p=>{
                 const precio=getPrecio(p);
                 const base=p.precioVenta||(p.costo*(1+(p.margen||0)/100));
                 const diferente=lista?.precios?.[p.id]&&+lista.precios[p.id]!==base;
