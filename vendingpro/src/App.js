@@ -1776,6 +1776,16 @@ function calificarRentabilidad(util,ing,u,minimoEf,diasConVentas){
   else{nivel="ok";etiqueta="✅ Rentable — cumple la utilidad mínima y el margen";css="positive";badge="green";}
   return{nivel,etiqueta,css,badge,margen,pocosDatos:ing>0&&diasConVentas<7};
 }
+// created_at de la base viene en UTC y sin zona: se muestra en hora de Lima
+const fechaHoraLima=(iso)=>{
+  if(!iso)return"";
+  let t=String(iso).replace(" ","T");
+  if(!/(Z|[+-]\d\d(:?\d\d)?)$/i.test(t))t+="Z";
+  t=t.replace(/([+-]\d\d)$/,"$1:00");
+  const d=new Date(t);if(isNaN(d.getTime()))return"";
+  const p=new Intl.DateTimeFormat("es-PE",{timeZone:"America/Lima",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(d).reduce((o,x)=>{o[x.type]=x.value;return o;},{});
+  return p.day+"/"+p.month+"/"+p.year+" "+p.hour+":"+p.minute;
+};
 function Rentabilidad({data,maqsFiltro=null,recargar=null}){
   const [mes,setMes]=useState(mesActual());
   const [umbrales,setUmbrales]=useState(leerUmbralesRent);
@@ -1814,9 +1824,19 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
     const nivel=calificarRentabilidad(u,ing,uOk,minimoEf,new Set(vm.map(v=>v.fecha)).size).nivel;
     return{m,u,mg:ing>0?u/ing:-Infinity,nivel};
   });
+  // Último reporte de Atento subido por máquina (hora de carga) y hasta qué día llegan sus ventas
+  const ultCarga={};
+  (data.ventasAtento||[]).forEach(v=>{const c=v.createdAt||"";if(!c)return;const o=ultCarga[v.maquinaId]||(ultCarga[v.maquinaId]={carga:"",hasta:""});if(String(c)>o.carga)o.carga=String(c);if(v.fecha&&v.fecha>o.hasta)o.hasta=v.fecha;});
+  const cargaGlobal=Object.values(ultCarga).reduce((m2,o)=>o.carga>m2?o.carga:m2,"");
+  const ultNiu=[...(data.niubizReportes||[])].sort((x,y)=>String(y.creadoEn||"").localeCompare(String(x.creadoEn||"")))[0];
+  const niuTxt=ultNiu?(ultNiu.fechaSubida&&ultNiu.horaSubida?fechaDMY(ultNiu.fechaSubida)+" "+ultNiu.horaSubida:fechaHoraLima(ultNiu.creadoEn)):"";
   return(
     <div>
       <MesNav mes={mes} setMes={setMes}/>
+      <div style={{fontSize:12,color:"var(--muted)",display:"flex",gap:16,flexWrap:"wrap",margin:"-2px 0 12px"}}>
+        <span>🕒 Última actualización de ventas (Atento): <strong style={{color:"var(--text)"}}>{cargaGlobal?fechaHoraLima(cargaGlobal):"sin reportes"}</strong></span>
+        <span>🏦 Último depósito Niubiz subido: <strong style={{color:"var(--text)"}}>{niuTxt||"sin reportes"}</strong></span>
+      </div>
       <AvisoCostosAtento data={data} maqIds={maqActivas.map(m=>m.id)} recargar={recargar}/>
       <details style={{background:"var(--surface)",border:"1px solid var(--border)",borderRadius:12,padding:"12px 16px",marginBottom:14,fontSize:12}}>
         <summary style={{cursor:"pointer",fontWeight:700,fontSize:13}}>ℹ️ ¿Cómo se calcula la rentabilidad?</summary>
@@ -1881,7 +1901,11 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
         return(
           <div key={m.id} className={`profit-card profit-${tipo}`}>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
-              <div><div style={{fontWeight:700,fontSize:14}}><span style={{color:"var(--muted)",marginRight:6}}>#{posicion+1}</span>{m.nombre}</div><div style={{fontSize:11,color:"var(--muted)",marginTop:2}}>{m.ubicacion}</div></div>
+              <div><div style={{fontWeight:700,fontSize:14}}><span style={{color:"var(--muted)",marginRight:6}}>#{posicion+1}</span>{m.nombre}</div><div style={{fontSize:11,color:"var(--muted)",marginTop:2}}>{m.ubicacion}</div>
+                {(()=>{const uc=ultCarga[m.id];
+                  if(uc)return <div style={{fontSize:10,marginTop:3,color:uc.hasta<sumarDias(hoyR,-2)?"var(--amber)":"var(--muted)"}} title="Hora en que se subió el último reporte de Atento de esta máquina">🕒 Última actualización: <strong>{fechaHoraLima(uc.carga)}</strong> · ventas hasta el {fechaDMY(uc.hasta)}</div>;
+                  return <div style={{fontSize:10,marginTop:3,color:m.conPos===false?"var(--muted)":"var(--amber)"}}>{m.conPos===false?"🕒 Sin POS: se actualiza con Cobranzas":"⚠️ Sin reportes de Atento subidos"}</div>;})()}
+              </div>
               <div style={{display:"flex",flexDirection:"column",gap:4,alignItems:"flex-end"}}><span className={`badge ${cal.badge}`} title="Utilidad ÷ Ingresos">Margen sobre venta: {roi}%</span>{ing-util>0&&<span className="badge" style={{background:"rgba(0,0,0,.06)",color:"var(--muted)"}} title="Utilidad ÷ todo lo que cuesta (producto, POS, alquiler, gastos…)">Ganancia sobre costos: {(util/(ing-util)*100).toFixed(1)}%</span>}</div>
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:8,marginBottom:8}}>
