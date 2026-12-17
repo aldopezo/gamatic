@@ -8785,10 +8785,16 @@ function Planograma({data,save,del,sesionUsuario=null,maqsFiltro=null,maqInicial
                   Asegúrate que se vean claramente los números de espiral y los productos.<br/>
                   {soloGuardar?"Se guarda al instante y el administrador la lee después.":"La foto se analizará automáticamente."}
                 </div>
-                <label style={{display:"inline-block",padding:"10px 24px",background:"var(--accent)",borderRadius:10,cursor:"pointer",fontWeight:700,fontSize:14,color:"#000"}}>
-                  📷 Seleccionar foto
-                  <input type="file" accept="image/*" capture="environment" onChange={handleFoto} style={{display:"none"}}/>
-                </label>
+                <div style={{display:"flex",gap:10,justifyContent:"center",flexWrap:"wrap"}}>
+                  <label style={{display:"inline-block",padding:"10px 22px",background:"var(--accent)",borderRadius:10,cursor:"pointer",fontWeight:700,fontSize:14,color:"#000"}}>
+                    📷 Tomar foto
+                    <input type="file" accept="image/*" capture="environment" onChange={handleFoto} style={{display:"none"}}/>
+                  </label>
+                  <label style={{display:"inline-block",padding:"10px 22px",background:"var(--surface2)",border:"1px solid var(--border)",borderRadius:10,cursor:"pointer",fontWeight:700,fontSize:14,color:"var(--text)"}}>
+                    🖼️ Elegir de la galería
+                    <input type="file" accept="image/*" onChange={handleFoto} style={{display:"none"}}/>
+                  </label>
+                </div>
                 <div style={{fontSize:11,color:"var(--muted)",marginTop:10}}>
                   Formatos: JPG, PNG, HEIC · Recomendado: foto vertical completa de la máquina
                 </div>
@@ -8858,10 +8864,16 @@ function Planograma({data,save,del,sesionUsuario=null,maqsFiltro=null,maqInicial
             {selectorFotoPasada}
             <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
               {!modoLeer&&(
-                <label className="btn btn-secondary" style={{flex:1,justifyContent:"center",cursor:"pointer",minWidth:140}}>
-                  🔄 Tomar otra foto
-                  <input type="file" accept="image/*" capture="environment" onChange={handleFoto} style={{display:"none"}}/>
-                </label>
+                <>
+                  <label className="btn btn-secondary" style={{flex:1,justifyContent:"center",cursor:"pointer",minWidth:140}}>
+                    🔄 Tomar otra foto
+                    <input type="file" accept="image/*" capture="environment" onChange={handleFoto} style={{display:"none"}}/>
+                  </label>
+                  <label className="btn btn-secondary" style={{flex:1,justifyContent:"center",cursor:"pointer",minWidth:140}}>
+                    🖼️ Elegir de la galería
+                    <input type="file" accept="image/*" onChange={handleFoto} style={{display:"none"}}/>
+                  </label>
+                </>
               )}
               {soloGuardar
                 ?<button className="btn btn-primary" onClick={()=>guardarFoto()} disabled={guardandoFoto||fechaPasadaInvalida} style={{flex:2,justifyContent:"center",padding:12,fontSize:14,minWidth:200}}>{guardandoFoto?"⏳ Guardando...":"💾 Guardar foto"}</button>
