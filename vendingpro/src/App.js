@@ -9078,6 +9078,7 @@ function VentasAtento({data,save,del,sesionUsuario=null,recargar=null}){
   const [paso,setPaso]=useState(1); // 1=config, 2=preview, 3=guardado
   const [maqId,setMaqId]=useState("");
   const [csvData,setCsvData]=useState(null); // transacciones parseadas
+  const [posMovido,setPosMovido]=useState(false); // el POS (comercio) se movió a esta máquina
   const [cruce,setCruce]=useState(null);     // resultado del cruce
   const [mes,setMes]=useState(mesActual());
   const [detalleMod,setDetalleMod]=useState(null); // venta a ver en detalle
@@ -9336,12 +9337,13 @@ function VentasAtento({data,save,del,sesionUsuario=null,recargar=null}){
   const cruzarConPlanogramaFn=(a,b)=>{try{setErrorCruce('');cruzarCore(a,b);}catch(e){console.error('Error cruce:',e);setErrorCruce(e.message||'Error procesando el CSV');}};
 
   // Ejecutar cruce cuando hay datos y máquina
+  useEffect(()=>{setPosMovido(false);},[csvData,maqId]);
   useEffect(()=>{if(csvData&&maqId)cruzarConPlanograma();},[csvData,maqId]);
 
   // ── Guardar en Supabase ───────────────────────────────────────────────────
   const guardarVentas=async()=>{
     if(!cruce||!maqId)return;
-    if(cruce.comercioErrado||cruce.variasMaquinas){alert("Este archivo no corresponde a la máquina elegida. Sube un archivo por máquina y elige la máquina correcta.");return;}
+    if((cruce.comercioErrado&&!posMovido)||cruce.variasMaquinas){alert("Este archivo no corresponde a la máquina elegida. Sube un archivo por máquina y elige la máquina correcta.");return;}
     if(cruce.nuevasTotal===0){alert("Todas las ventas de este CSV ya fueron importadas antes"+(cruce.previoHasta?" (ya tienes ventas hasta el "+String(cruce.previoHasta).slice(0,16)+")":"")+". No hay nada nuevo que guardar.");return;}
     if(cruce.salto&&!window.confirm("Faltan las ventas #"+cruce.salto.desde+" a #"+cruce.salto.hasta+" de esta máquina (entre lo último importado y este CSV).\n\nLo ideal es subir primero el CSV que las incluya. ¿Guardar de todos modos?"))return;
     if(cruce.fechas.some(f=>f>ahoraLocal().fecha)&&!window.confirm("Hay ventas con fecha futura. Revisa el formato de fecha del CSV (Día/Mes o Mes/Día).\n\n¿Guardar de todos modos?"))return;
@@ -9584,9 +9586,15 @@ function VentasAtento({data,save,del,sesionUsuario=null,recargar=null}){
                 </select>
                 <span style={{color:"var(--muted)"}}>Si el período no coincide con lo que descargaste, cámbialo aquí.</span>
               </div>
-              {(cruce.comercioErrado||cruce.variasMaquinas)&&(
+              {((cruce.comercioErrado&&!posMovido)||cruce.variasMaquinas)&&(
                 <div style={{background:"rgba(239,68,68,.1)",border:"1px solid rgba(239,68,68,.4)",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:13,color:"var(--red)"}}>
                   ⛔ <strong>Este archivo no corresponde a {maq?.nombre}.</strong> {cruce.variasMaquinas?<>Trae ventas de {cruce.comerciosCsv.length} comercios ({cruce.comerciosCsv.join(", ")}): sube un archivo por máquina.</>:<>Es del comercio {cruce.comerciosCsv[0]}, que ya se importó como <strong>{cruce.otraMaquina?.nombre}</strong>. Elige la máquina correcta.</>} No se puede guardar así.
+                  {cruce.comercioErrado&&!cruce.variasMaquinas&&(
+                    <label style={{display:"flex",gap:8,alignItems:"flex-start",marginTop:8,color:"var(--text)",cursor:"pointer"}}>
+                      <input type="checkbox" checked={posMovido} onChange={e=>setPosMovido(e.target.checked)} style={{marginTop:3}}/>
+                      <span>Moví el POS (comercio {cruce.comerciosCsv[0]}) de {cruce.otraMaquina?.nombre} a <strong>{maq?.nombre}</strong>: este archivo sí es de {maq?.nombre}.</span>
+                    </label>
+                  )}
                 </div>
               )}
               {cruce.comercioNuevo&&(
