@@ -1826,7 +1826,7 @@ function Rentabilidad({data,maqsFiltro=null,recargar=null}){
   });
   // Último reporte de Atento subido por máquina (hora de carga) y hasta qué día llegan sus ventas
   const ultCarga={};
-  (data.ventasAtento||[]).forEach(v=>{const c=v.createdAt||"";if(!c)return;const o=ultCarga[v.maquinaId]||(ultCarga[v.maquinaId]={carga:"",hasta:""});if(String(c)>o.carga)o.carga=String(c);if(v.fecha&&v.fecha>o.hasta)o.hasta=v.fecha;});
+  (data.ventasAtento||[]).forEach(v=>{const c=v.createdAt||"";if(!c)return;const o=ultCarga[v.maquinaId]||(ultCarga[v.maquinaId]={carga:"",hasta:""});if(String(c)>o.carga)o.carga=String(c);const hf=String(v.hasta||v.fecha||"").slice(0,10);if(hf&&hf>o.hasta)o.hasta=hf;});
   const cargaGlobal=Object.values(ultCarga).reduce((m2,o)=>o.carga>m2?o.carga:m2,"");
   const ultNiu=[...(data.niubizReportes||[])].sort((x,y)=>String(y.creadoEn||"").localeCompare(String(x.creadoEn||"")))[0];
   const niuTxt=ultNiu?(ultNiu.fechaSubida&&ultNiu.horaSubida?fechaDMY(ultNiu.fechaSubida)+" "+ultNiu.horaSubida:fechaHoraLima(ultNiu.creadoEn)):"";
@@ -9209,12 +9209,17 @@ function VentasAtento({data,save,del,sesionUsuario=null,recargar=null}){
 
     // 1) Ventas ya importadas antes (por número de venta de Atento): se omiten para no duplicar
     const previas=(data.ventasAtento||[]).filter(v=>v.maquinaId===mqId&&v.numDesde!=null&&v.numHasta!=null);
-    const yaImportada=(t)=>t.num!=null&&previas.some(v=>t.num>=v.numDesde&&t.num<=v.numHasta);
+    // La numeración de Atento es por terminal (comercio): si la máquina cambió de terminal, los números vuelven a empezar.
+    // Por eso un número solo cuenta como «ya importado» si fue del mismo comercio.
+    const mismoComercio=(v,t)=>!v.comercio||!t.comercio||String(v.comercio).trim()===String(t.comercio).trim();
+    const comCsv=[...new Set(csvD.transacciones.map(t=>String(t.comercio||'').trim()).filter(Boolean))];
+    const previasC=previas.filter(v=>!v.comercio||!comCsv.length||comCsv.includes(String(v.comercio).trim()));
+    const yaImportada=(t)=>t.num!=null&&previas.some(v=>mismoComercio(v,t)&&t.num>=v.numDesde&&t.num<=v.numHasta);
     const nuevas=todas.filter(t=>!yaImportada(t));
     const nums=nuevas.map(t=>t.num).filter(n=>n!=null);
     const numDesde=nums.length?Math.min(...nums):null;
     const numHasta=nums.length?Math.max(...nums):null;
-    const ultimoPrevio=previas.length?Math.max(...previas.map(v=>v.numHasta)):null;
+    const ultimoPrevio=previasC.length?Math.max(...previasC.map(v=>v.numHasta)):null;
     const previoHasta=previas.map(v=>v.hasta).filter(Boolean).sort().pop()||null; // hasta qué fecha y hora ya había ventas importadas
     const sinNum=todas.filter(t=>t.num==null).length;
     // Seguridad: el archivo debe ser de la máquina elegida (comercio Atento) y de una sola máquina
