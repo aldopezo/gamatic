@@ -3130,6 +3130,13 @@ function filtrarZona(d,zona){
     listasPrecios:(d.listasPrecios||[]).filter(dz)};
 }
 // Zona de cada operación de Niubiz: el código de comercio del reporte → máquina (por los reportes de Atento) → zona de esa máquina
+// Máquina de un comercio (POS) según la fecha: si el POS se movió de una máquina a otra, cada fecha va a la máquina que lo tenía entonces
+function maquinaDeComercioFecha(d){
+  const por={};
+  (d.ventasAtento||[]).forEach(v=>{const c=String(v.comercio||"").trim();if(!c||!v.maquinaId)return;(por[c]=por[c]||[]).push({id:v.maquinaId,desde:String(v.desde||v.fecha||"").slice(0,10)});});
+  Object.values(por).forEach(l=>l.sort((a,b)=>a.desde.localeCompare(b.desde)));
+  return(com,fecha)=>{const l=por[String(com||"").trim()];if(!l||!l.length)return null;const f=String(fecha||"").slice(0,10);let r=l[0].id;if(f)l.forEach(x=>{if(x.desde&&x.desde<=f)r=x.id;});return r;};
+}
 function zonaDeComercio(d){
   const mapa={};(d.ventasAtento||[]).forEach(v=>{const c=String(v.comercio||"").trim();if(c&&v.maquinaId&&!mapa[c])mapa[c]=v.maquinaId;});
   const maqs=new Map((d.maquinas||[]).map(m=>[m.id,m]));
@@ -3595,6 +3602,7 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null,dataAll=null}){
   const maqPorComercio={};
   (data.ventasAtento||[]).forEach(v=>{if(v.comercio&&v.maquinaId&&!maqPorComercio[String(v.comercio).trim()])maqPorComercio[String(v.comercio).trim()]=v.maquinaId;});
   const maqDe=(id)=>(data.maquinas||[]).find(m=>m.id===id);
+  const maqDeFecha=maquinaDeComercioFecha(data);
   const ubicDe=(mid)=>{const u=maqDe(mid)?.ubicacion;return u?"📍 "+u:"";};
   const nombreMaq=(com)=>{const m=maqDe(maqPorComercio[com]);return m?String(m.nombre).trim():"Comercio "+com;};
   const res=useMemo(()=>{
@@ -3604,7 +3612,7 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null,dataAll=null}){
     const pool={};
     atento.filter(t=>esPagoElectronico(t.pago)).forEach(t=>{(pool[t.maquinaId+"|"+t.fecha]=pool[t.maquinaId+"|"+t.fecha]||[]).push({...t,usada:false});});
     const filas=rep.ops.map(o=>{
-      const mid=maqPorComercio[o.comercio]||null;
+      const mid=maqDeFecha(o.comercio,o.fecha)||maqPorComercio[o.comercio]||null;
       const m=maqDe(mid);
       // Contrato: nacional 3.45% (VISA/MC/UPI); foránea 3.99% VISA/UPI y 4.13% MC; más S/ 0.15 por operación (sin IGV)
       const tarifa=tarifaPOS(m||{conPos:true});
@@ -3628,7 +3636,7 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null,dataAll=null}){
     const soloAtento=[];
     Object.entries(pool).forEach(([k,l])=>{
       const [mid,fecha]=k.split("|");
-      if(!rep.ops.some(o=>maqPorComercio[o.comercio]===mid&&o.fecha===fecha))return; // día sin operaciones en el reporte: no se compara
+      if(!rep.ops.some(o=>maqDeFecha(o.comercio,o.fecha)===mid&&o.fecha===fecha))return; // día sin operaciones en el reporte: no se compara
       l.filter(t=>!t.usada).forEach(t=>soloAtento.push({mid,fecha,hora:t.hora,valor:t.valor,pago:t.pago,maquina:String(maqDe(mid)?.nombre||mid).trim()}));
     });
     return{filas,soloAtento};
