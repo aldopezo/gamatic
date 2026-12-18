@@ -9079,6 +9079,7 @@ function VentasAtento({data,save,del,sesionUsuario=null,recargar=null}){
   const [maqId,setMaqId]=useState("");
   const [csvData,setCsvData]=useState(null); // transacciones parseadas
   const [posMovido,setPosMovido]=useState(false); // el POS (comercio) se movió a esta máquina
+  const [corteMovido,setCorteMovido]=useState(""); // fecha desde la que el POS es de esta máquina
   const [cruce,setCruce]=useState(null);     // resultado del cruce
   const [mes,setMes]=useState(mesActual());
   const [detalleMod,setDetalleMod]=useState(null); // venta a ver en detalle
@@ -9204,7 +9205,8 @@ function VentasAtento({data,save,del,sesionUsuario=null,recargar=null}){
     const csvD=csvDataParam||csvData;
     const mqId=maqIdParam||maqId;
     if(!csvD||!mqId)return;
-    const todas=csvD.transacciones;
+    // Si el POS se movió de otra máquina, solo cuentan las ventas desde la fecha del cambio
+    const todas=(posMovido&&corteMovido)?csvD.transacciones.filter(t=>!t.fecha||String(t.fecha)>=corteMovido):csvD.transacciones;
     const tsOf=(t)=>t.fecha+' '+(t.hora||'00:00:00');
     const esVacio=(txt)=>!txt||/^(vac[ií]o|no visible)$/i.test(String(txt).trim());
 
@@ -9337,8 +9339,8 @@ function VentasAtento({data,save,del,sesionUsuario=null,recargar=null}){
   const cruzarConPlanogramaFn=(a,b)=>{try{setErrorCruce('');cruzarCore(a,b);}catch(e){console.error('Error cruce:',e);setErrorCruce(e.message||'Error procesando el CSV');}};
 
   // Ejecutar cruce cuando hay datos y máquina
-  useEffect(()=>{setPosMovido(false);},[csvData,maqId]);
-  useEffect(()=>{if(csvData&&maqId)cruzarConPlanograma();},[csvData,maqId]);
+  useEffect(()=>{setPosMovido(false);setCorteMovido("");},[csvData,maqId]);
+  useEffect(()=>{if(csvData&&maqId)cruzarConPlanograma();},[csvData,maqId,posMovido,corteMovido]);
 
   // ── Guardar en Supabase ───────────────────────────────────────────────────
   const guardarVentas=async()=>{
@@ -9591,10 +9593,17 @@ function VentasAtento({data,save,del,sesionUsuario=null,recargar=null}){
                   ⛔ <strong>Este archivo no corresponde a {maq?.nombre}.</strong> {cruce.variasMaquinas?<>Trae ventas de {cruce.comerciosCsv.length} comercios ({cruce.comerciosCsv.join(", ")}): sube un archivo por máquina.</>:<>Es del comercio {cruce.comerciosCsv[0]}, que ya se importó como <strong>{cruce.otraMaquina?.nombre}</strong>. Elige la máquina correcta.</>} No se puede guardar así.
                   {cruce.comercioErrado&&!cruce.variasMaquinas&&(
                     <label style={{display:"flex",gap:8,alignItems:"flex-start",marginTop:8,color:"var(--text)",cursor:"pointer"}}>
-                      <input type="checkbox" checked={posMovido} onChange={e=>setPosMovido(e.target.checked)} style={{marginTop:3}}/>
+                      <input type="checkbox" checked={posMovido} onChange={e=>{const on=e.target.checked;setPosMovido(on);if(on&&!corteMovido){const ult=(data.ventasAtento||[]).filter(v=>v.maquinaId===cruce.otraMaquina?.id&&String(v.comercio).trim()===cruce.comerciosCsv[0]).map(v=>String(v.hasta||v.fecha||"").slice(0,10)).sort().pop();setCorteMovido(ult?sumarDias(ult,1):"");}}} style={{marginTop:3}}/>
                       <span>Moví el POS (comercio {cruce.comerciosCsv[0]}) de {cruce.otraMaquina?.nombre} a <strong>{maq?.nombre}</strong>: este archivo sí es de {maq?.nombre}.</span>
                     </label>
                   )}
+                </div>
+              )}
+              {cruce.comercioErrado&&posMovido&&!cruce.variasMaquinas&&(
+                <div style={{background:"rgba(245,158,11,.1)",border:"1px solid rgba(245,158,11,.4)",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:13,color:"var(--text)",display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+                  <span>🔀 POS {cruce.comerciosCsv[0]} movido de <strong>{cruce.otraMaquina?.nombre}</strong> a <strong>{maq?.nombre}</strong>. Se importan solo las ventas desde el</span>
+                  <input type="date" value={corteMovido} onChange={e=>setCorteMovido(e.target.value)} style={{padding:"4px 8px",borderRadius:6,border:"1px solid var(--border)",background:"var(--card)",color:"var(--text)"}}/>
+                  <label style={{cursor:"pointer",fontSize:12,color:"var(--muted)"}}><input type="checkbox" checked={posMovido} onChange={e=>setPosMovido(e.target.checked)}/> es de esta máquina</label>
                 </div>
               )}
               {cruce.comercioNuevo&&(
