@@ -314,6 +314,7 @@ const TABLE_MAP={
   creditos:'creditos',
   creditosCuotas:'creditos_cuotas',
   boletasDiarias:'boletas_diarias',
+  pagosProgramados:'pagos_programados',
   proveedores:'proveedores',
   maquinas:'maquinas',
   stock:'stock',
@@ -398,7 +399,7 @@ function useFirebase(){
       const tables=['productos','proveedores','maquinas','stock','traslados','ventas',
         'cobranzas','gastos','sugerencias','devoluciones','stock_maquina','sencillo',
         'tickets','productos_eco','personal','usuarios','listas_precios','cafeteras',
-        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor','depositos_pos','presupuestos','zonas','creditos','creditos_cuotas','boletas_diarias'];
+        'ventas_cafeteras','planogramas','ventas_atento','roles','fotos_maquina','repuestos','lotes','devoluciones_clientes','recargas','recomendaciones','ingresos_lote','contratos_pos','niubiz_reportes','pagos_proveedor','depositos_pos','presupuestos','zonas','creditos','creditos_cuotas','boletas_diarias','pagos_programados'];
       // Supabase devuelve máx. 1000 filas por consulta: se pide por páginas para no perder ventas
       const traerTodo=async(t)=>{
         const cols=t==='ventas_atento'?COLS_ATENTO:'*';
@@ -427,14 +428,14 @@ function useFirebase(){
       const [productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,stockMaquina,sencillo,
         tickets,productosEco,personal,usuarios,listasPrecios,cafeteras,
-        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas,boletasDiarias]=results.map(r=>toCamel(r.data||[]));
+        ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas,boletasDiarias,pagosProgramados]=results.map(r=>toCamel(r.data||[]));
 
       if(!mountedRef.current)return;
       const newData={
         productos,proveedores,maquinas,stock,traslados,ventas,
         cobranzas,gastos,sugerencias,devoluciones,
         stockMaquina,sencillo,tickets,productosEco,personal,
-        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas,boletasDiarias,
+        usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas,boletasDiarias,pagosProgramados,
         horario:horarioObj,
       };
       // Solo actualiza si los datos cambiaron — evita re-renders innecesarios que cierran modales
@@ -3206,6 +3207,132 @@ function cuotasEnAlerta(data,dias=7){
   return (data.creditosCuotas||[]).filter(q=>!q.pagada&&vivos.has(q.creditoId)&&q.fechaVenc&&diasEntre(hoy,q.fechaVenc)<=dias)
     .map(q=>({...q,dias:diasEntre(hoy,q.fechaVenc),credito:(data.creditos||[]).find(c=>c.id===q.creditoId)}))
     .sort((a,b)=>a.fechaVenc.localeCompare(b.fechaVenc));
+}
+
+// ─── Pagos programados: recordatorios de pagos (SIM, suscripción Atento, alquileres, impuestos…) con fecha, aviso y repetición ───
+const REPETIR_PAGO={unica:"Una sola vez",semanal:"Cada semana",mensual:"Cada mes",anual:"Cada año"};
+const CATEG_PAGO=["SIM / chip de datos","Suscripción Atento","Alquiler","Proveedor","Impuestos / SUNAT","Servicios (luz, agua, internet)","Sueldos","Otro"];
+const siguienteFechaPago=(f,rep)=>rep==="semanal"?sumarDias(f,7):rep==="anual"?sumarMeses(f,12):sumarMeses(f,1);
+function pagosEnAlerta(data){
+  const hoy=ahoraLocal().fecha;
+  return (data.pagosProgramados||[]).filter(x=>!x.pagado&&x.fechaVenc&&diasEntre(hoy,x.fechaVenc)<=(x.avisoDias==null?3:+x.avisoDias))
+    .map(x=>({...x,dias:diasEntre(hoy,x.fechaVenc)})).sort((a,b)=>a.fechaVenc.localeCompare(b.fechaVenc));
+}
+function PagosProgramados({data,save,del}){
+  const hoy=ahoraLocal().fecha;
+  const fm=(n)=>"S/ "+(+n||0).toLocaleString("es-PE",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const FORM0={concepto:"",categoria:CATEG_PAGO[0],proveedor:"",maquinaId:"",monto:"",fechaVenc:hoy,repetir:"mensual",avisoDias:"3",nota:""};
+  const [form,setForm]=useState(null);
+  const [pago,setPago]=useState(null);
+  const [ver,setVer]=useState("pendientes");
+  const [guardando,setGuardando]=useState(false);
+  const todos=data.pagosProgramados||[];
+  const pend=todos.filter(x=>!x.pagado).sort((a,b)=>String(a.fechaVenc).localeCompare(String(b.fechaVenc)));
+  const hechos=todos.filter(x=>x.pagado).sort((a,b)=>String(b.fechaPago||b.fechaVenc).localeCompare(String(a.fechaPago||a.fechaVenc)));
+  const alertas=pagosEnAlerta(data);
+  const semana=pend.filter(x=>diasEntre(hoy,x.fechaVenc)<=7).reduce((a,x)=>a+(+x.monto||0),0);
+  const mesK=hoy.slice(0,7);
+  const delMes=pend.filter(x=>String(x.fechaVenc).startsWith(mesK)||x.fechaVenc<hoy).reduce((a,x)=>a+(+x.monto||0),0);
+  const estado=(x)=>{if(x.pagado)return{t:"Pagado",c:"green"};const d=diasEntre(hoy,x.fechaVenc);
+    if(d<0)return{t:"Vencido hace "+(-d)+" d",c:"red"};if(d===0)return{t:"Vence hoy",c:"red"};if(d<=(x.avisoDias==null?3:+x.avisoDias))return{t:"Vence en "+d+" d",c:"amber"};return{t:"En "+d+" d",c:"blue"};};
+  const maqNom=(id)=>{const m=(data.maquinas||[]).find(m=>m.id===id);return m?String(m.nombre).trim():"";};
+  const guardar=async()=>{
+    const f=form;
+    if(!f.concepto.trim()){alert("Escribe el concepto del pago (ej: Pago de SIM).");return;}
+    if(!f.fechaVenc){alert("Pon la fecha en que vence el pago.");return;}
+    setGuardando(true);
+    try{
+      const id=f.editId||uid();
+      const base=f.editId?(todos.find(x=>x.id===f.editId)||{}):{};
+      await save("pagosProgramados",id,{...base,id,concepto:f.concepto.trim(),categoria:f.categoria,proveedor:f.proveedor.trim(),maquinaId:f.maquinaId||null,monto:+f.monto||0,fechaVenc:f.fechaVenc,repetir:f.repetir,avisoDias:f.avisoDias===""?3:Math.max(0,Math.floor(+f.avisoDias)),pagado:!!base.pagado,nota:f.nota.trim()});
+      setForm(null);notificar(f.editId?"Pago actualizado":"Pago programado");
+    }catch(e){alert("No se pudo guardar: "+(e.message||e));}
+    setGuardando(false);
+  };
+  const confirmarPago=async()=>{
+    const x=pago.x;if(!pago.fecha||!(+pago.monto>=0)){alert("Pon la fecha y el monto pagado.");return;}
+    try{
+      await save("pagosProgramados",x.id,{...x,pagado:true,fechaPago:pago.fecha,montoPagado:+pago.monto});
+      if(x.repetir&&x.repetir!=="unica"){
+        let nf=siguienteFechaPago(x.fechaVenc,x.repetir);
+        const nid=uid();
+        await save("pagosProgramados",nid,{id:nid,concepto:x.concepto,categoria:x.categoria,proveedor:x.proveedor,maquinaId:x.maquinaId||null,monto:x.monto,fechaVenc:nf,repetir:x.repetir,avisoDias:x.avisoDias,pagado:false,nota:x.nota});
+        notificar("Pagado. Próximo aviso: "+fechaDMY(nf));
+      }else notificar("Pago registrado");
+      setPago(null);
+    }catch(e){alert("No se pudo guardar: "+(e.message||e));}
+  };
+  const deshacer=async(x)=>{if(!window.confirm("¿Volver a marcar este pago como pendiente?"))return;await save("pagosProgramados",x.id,{...x,pagado:false,fechaPago:null,montoPagado:null});};
+  const eliminar=async(x)=>{if(!window.confirm("¿Eliminar «"+x.concepto+"»? Si es un pago repetido, también deja de avisarse."))return;await del("pagosProgramados",x.id);notificar("Pago eliminado");};
+  const lista=ver==="pendientes"?pend:hechos;
+  return(
+    <div>
+      <div className="cards">
+        <div className="card"><div className="card-label">Alertas</div><div className={"card-value "+(alertas.some(a=>a.dias<0)?"red":alertas.length?"amber":"green")}>{alertas.length}</div><div className="card-sub">vencidos o por vencer según su aviso</div></div>
+        <div className="card"><div className="card-label">Por pagar en 7 días</div><div className="card-value amber">{fm(semana)}</div></div>
+        <div className="card"><div className="card-label">Por pagar este mes</div><div className="card-value">{fm(delMes)}</div><div className="card-sub">incluye lo vencido</div></div>
+        <div className="card"><div className="card-label">Próximo pago</div><div className="card-value">{pend[0]?fm(pend[0].monto):"—"}</div><div className="card-sub">{pend[0]?fechaDMY(pend[0].fechaVenc)+" · "+pend[0].concepto:"Nada pendiente"}</div></div>
+      </div>
+      {alertas.length>0&&<div className="section" style={{borderLeft:"4px solid "+(alertas.some(a=>a.dias<0)?"var(--red)":"#f97316")}}>
+        <div style={{padding:"10px 14px"}}><strong>⚠️ Pagos que requieren atención</strong>
+          {alertas.map(a=><div key={a.id} style={{fontSize:13,marginTop:6}}>{a.dias<0?"🔴":a.dias<=1?"🟠":"🟡"} <strong>{a.concepto}</strong> · {fm(a.monto)} · {a.dias<0?"venció hace "+(-a.dias)+" día(s) ("+fechaDMY(a.fechaVenc)+")":a.dias===0?"vence HOY":"vence en "+a.dias+" día(s) ("+fechaDMY(a.fechaVenc)+")"}</div>)}
+        </div></div>}
+      <div className="section">
+        <div className="section-header" style={{flexWrap:"wrap",gap:8}}>
+          <h3>Pagos programados</h3>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            <button className={"btn btn-sm "+(ver==="pendientes"?"btn-primary":"btn-secondary")} onClick={()=>setVer("pendientes")}>Pendientes ({pend.length})</button>
+            <button className={"btn btn-sm "+(ver==="pagados"?"btn-primary":"btn-secondary")} onClick={()=>setVer("pagados")}>Pagados ({hechos.length})</button>
+            <button className="btn btn-primary btn-sm" onClick={()=>setForm({...FORM0})}><Icon name="plus" size={13}/> Nuevo pago</button>
+          </div>
+        </div>
+        {lista.length===0&&<div style={{padding:24,textAlign:"center",color:"var(--muted)",fontSize:13}}>{ver==="pendientes"?"No tienes pagos pendientes. Usa «Nuevo pago» para programar el SIM, la suscripción de Atento, etc.":"Aún no hay pagos marcados como pagados."}</div>}
+        {lista.length>0&&<div style={{overflowX:"auto"}}><table><thead><tr><th>Vence</th><th>Concepto</th><th>Monto</th><th>Repite</th><th>Aviso</th><th>Estado</th><th></th></tr></thead><tbody>
+          {lista.map(x=>{const e=estado(x);return(<tr key={x.id}>
+            <td style={{whiteSpace:"nowrap"}}>{fechaDMY(x.fechaVenc)}</td>
+            <td><strong>{x.concepto}</strong><div style={{fontSize:11,color:"var(--muted)"}}>{[x.categoria,x.proveedor,maqNom(x.maquinaId),x.nota].filter(Boolean).join(" · ")}</div></td>
+            <td>{fm(x.pagado&&x.montoPagado!=null?x.montoPagado:x.monto)}</td>
+            <td style={{fontSize:12}}>{REPETIR_PAGO[x.repetir]||"Una sola vez"}</td>
+            <td style={{fontSize:12}}>{x.avisoDias==null?3:x.avisoDias} d antes</td>
+            <td><span className="badge" style={{color:"var(--"+e.c+")"}}>{e.t}{x.pagado&&x.fechaPago?" · "+fechaDMY(x.fechaPago):""}</span></td>
+            <td style={{whiteSpace:"nowrap"}}>
+              {!x.pagado&&<button className="btn btn-primary btn-sm" onClick={()=>setPago({x,fecha:hoy,monto:String(x.monto||"")})}>Pagar</button>}
+              {x.pagado&&<button className="btn btn-secondary btn-sm" onClick={()=>deshacer(x)}>Deshacer</button>}
+              {!x.pagado&&<button className="btn btn-secondary btn-sm" style={{marginLeft:6}} onClick={()=>setForm({editId:x.id,concepto:x.concepto||"",categoria:x.categoria||CATEG_PAGO[0],proveedor:x.proveedor||"",maquinaId:x.maquinaId||"",monto:String(x.monto||""),fechaVenc:x.fechaVenc,repetir:x.repetir||"unica",avisoDias:String(x.avisoDias==null?3:x.avisoDias),nota:x.nota||""})}>Editar</button>}
+              <button className="btn btn-secondary btn-sm" style={{marginLeft:6}} onClick={()=>eliminar(x)}>🗑</button>
+            </td></tr>);})}
+        </tbody></table></div>}
+      </div>
+      {form&&<div className="modal-overlay"><div className="modal">
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}><h3 style={{margin:0}}>{form.editId?"Editar pago":"Nuevo pago programado"}</h3><CloseBtn onClick={()=>setForm(null)}/></div>
+        <div className="form-group"><label>Concepto *</label><input value={form.concepto} onChange={e=>setForm({...form,concepto:e.target.value})} placeholder="Ej: Pago de SIM GAMA14, Suscripción Atento"/></div>
+        <div className="form-row">
+          <div className="form-group"><label>Tipo</label><select value={form.categoria} onChange={e=>setForm({...form,categoria:e.target.value})}>{CATEG_PAGO.map(c=><option key={c}>{c}</option>)}</select></div>
+          <div className="form-group"><label>Monto (S/)</label><input type="number" step="0.01" value={form.monto} onChange={e=>setForm({...form,monto:e.target.value})}/></div>
+        </div>
+        <div className="form-row">
+          <div className="form-group"><label>Vence el *</label><input type="date" value={form.fechaVenc} onChange={e=>setForm({...form,fechaVenc:e.target.value})}/></div>
+          <div className="form-group"><label>Se repite</label><select value={form.repetir} onChange={e=>setForm({...form,repetir:e.target.value})}>{Object.entries(REPETIR_PAGO).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>
+        </div>
+        <div className="form-row">
+          <div className="form-group"><label>Avisarme (días antes)</label><input type="number" min="0" value={form.avisoDias} onChange={e=>setForm({...form,avisoDias:e.target.value})}/></div>
+          <div className="form-group"><label>Máquina (opcional)</label><select value={form.maquinaId} onChange={e=>setForm({...form,maquinaId:e.target.value})}><option value="">— Ninguna —</option>{(data.maquinas||[]).slice().sort((a,b)=>String(a.nombre).localeCompare(String(b.nombre),"es",{numeric:true})).map(m=><option key={m.id} value={m.id}>{String(m.nombre).trim()}</option>)}</select></div>
+        </div>
+        <div className="form-group"><label>Proveedor (opcional)</label><input value={form.proveedor} onChange={e=>setForm({...form,proveedor:e.target.value})} placeholder="Ej: Atento, Claro, Entel"/></div>
+        <div className="form-group"><label>Nota (opcional)</label><input value={form.nota} onChange={e=>setForm({...form,nota:e.target.value})} placeholder="Ej: se paga por transferencia"/></div>
+        <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>setForm(null)}>Cancelar</button><button className="btn btn-primary" disabled={guardando} onClick={guardar}>{guardando?"Guardando…":"Guardar"}</button></div>
+      </div></div>}
+      {pago&&<div className="modal-overlay"><div className="modal">
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}><h3 style={{margin:0}}>Pagar: {pago.x.concepto}</h3><CloseBtn onClick={()=>setPago(null)}/></div>
+        <div className="info-box" style={{fontSize:12}}>Vencía el {fechaDMY(pago.x.fechaVenc)}{pago.x.repetir&&pago.x.repetir!=="unica"?" · al confirmar se programa el siguiente ("+(REPETIR_PAGO[pago.x.repetir]||"").toLowerCase()+")":""}</div>
+        <div className="form-row">
+          <div className="form-group"><label>Fecha de pago</label><input type="date" value={pago.fecha} onChange={e=>setPago({...pago,fecha:e.target.value})}/></div>
+          <div className="form-group"><label>Monto pagado (S/)</label><input type="number" step="0.01" value={pago.monto} onChange={e=>setPago({...pago,monto:e.target.value})}/></div>
+        </div>
+        <div className="modal-actions"><button className="btn btn-secondary" onClick={()=>setPago(null)}>Cancelar</button><button className="btn btn-primary" onClick={confirmarPago}>Confirmar pago</button></div>
+      </div></div>}
+    </div>
+  );
 }
 function CreditosBancarios({data,save,del,sesionUsuario=null}){
   const hoy=ahoraLocal().fecha;
@@ -11190,6 +11317,7 @@ const ADMIN_NAV=[
   {id:"estadoResultados",label:"Estado de resultados",icon:"chart"},
   {id:"boletasDiarias",label:"Boletas diarias",icon:"money"},
   {id:"creditos",label:"Créditos bancarios",icon:"money"},
+  {id:"pagosProgramados",label:"Pagos programados",icon:"money"},
   {id:"zonas",label:"Zonas",icon:"machine"},
   {id:"recomendaciones",label:"Recomendaciones",icon:"bolt"},
   {id:"horario",label:"Horario semanal",icon:"calendar"},
@@ -11260,7 +11388,7 @@ const ALMACENERO_NAV=[
   {id:"lotes",label:"Lotes y proveedores",icon:"stock"},
 ];
 const TITLES={
-  dashboard:"Dashboard",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",zonas:"Zonas de operación",creditos:"Créditos bancarios",boletasDiarias:"Boletas diarias",alertas:"Alertas de control",horario:"Horario semanal",mapaMaquinas:"Mapa de máquinas",mihorario:"Mi horario",
+  dashboard:"Dashboard",pagosProgramados:"Pagos programados",rentabilidad:"Rentabilidad",flujoCaja:"Flujo de caja",estadoResultados:"Estado de resultados",zonas:"Zonas de operación",creditos:"Créditos bancarios",boletasDiarias:"Boletas diarias",alertas:"Alertas de control",horario:"Horario semanal",mapaMaquinas:"Mapa de máquinas",mihorario:"Mi horario",
   gastos:"Salidas de efectivo",productos:"Productos y stock",proveedores:"Proveedores",maquinas:"Máquinas",
   stock:"Stock almacén",traslados:"Traslados",ventas:"Ventas",cobranzas:"Cobranzas",
   precios:"Precios de venta",preciosEco:"Lista de precios económica",
@@ -11286,7 +11414,7 @@ const GRUPOS=[
 ];
 const MENU_AGRUPADO=[
   {section:"Resumen",items:["mihorario","dashboard","rentabilidad","alertas","horario"]},
-  {section:"Finanzas y control",items:["flujoCaja","estadoResultados","boletasDiarias","creditos","recomendaciones","cierreDia"]},
+  {section:"Finanzas y control",items:["flujoCaja","estadoResultados","boletasDiarias","creditos","pagosProgramados","recomendaciones","cierreDia"]},
   {section:"Operaciones",items:["g_maquinas","g_mantenimiento"]},
   {section:"Almacén",items:["g_productos","g_movimientos","repuestos"]},
   {section:"Ventas y cobros",items:["g_ventas","g_fotos","g_cobranzas","g_pos","devolucionesClientes","gastos"]},
@@ -11314,7 +11442,7 @@ function construirMenuAgrupado(navBase,idsOk){
   return out;
 }
 
-const idsPermitidos=(rol,rolId,roles)=>idsPermitidos0(rol,rolId,roles).filter(id=>id!=="creditos"||(rol==="admin"&&!rolId)); // Créditos bancarios: solo el administrador general
+const idsPermitidos=(rol,rolId,roles)=>idsPermitidos0(rol,rolId,roles).filter(id=>(id!=="creditos"&&id!=="pagosProgramados")||(rol==="admin"&&!rolId)); // Créditos bancarios: solo el administrador general
 const idsPermitidos0=(rol,rolId,roles)=>{
   const base=rol==="admin"?ADMIN_NAV:rol==="almacenero"?ALMACENERO_NAV:ABASTECEDOR_NAV;
   const ids=base.filter(i=>i.id).map(i=>i.id);
@@ -11407,6 +11535,7 @@ export default function App(){
   const [vistaLotes,setVistaLotes]=useState(null);
   const [bannerVencOculto,setBannerVencOculto]=useState(false);
   const [bannerCredOculto,setBannerCredOculto]=useState(false);
+  const [bannerPagosOculto,setBannerPagosOculto]=useState(false);
   const [bannerVentasOculto,setBannerVentasOculto]=useState(false);
   const [bannerAbastOculto,setBannerAbastOculto]=useState(false);
   useEffect(()=>{if(tab!=="lotes")setVistaLotes(null);},[tab]);
@@ -11536,6 +11665,7 @@ export default function App(){
     case "recomendaciones": return <Recomendaciones data={data} save={saveWrapped} sesionUsuario={sesionUsuario}/>;
     case "alertas": return <AlertasControl data={data}/>;
     case "boletasDiarias": return <BoletasDiarias data={data} dataAll={dataCruda} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
+    case "pagosProgramados": return esAdmin?<PagosProgramados data={dataCruda} save={saveWrapped} del={delWrapped}/>:null;
     case "creditos":     return esAdmin?<CreditosBancarios data={dataCruda} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>:null;
     case "zonas":        return <Zonas data={dataCruda} dataZ={data} save={saveWrapped} setZona={setZona}/>;
     case "estadoResultados": return <EstadoResultados data={data}/>;
@@ -11601,6 +11731,15 @@ export default function App(){
               <button key={id} className={`tab-pill${tab===id?" active":""}`} onClick={()=>setTab(id)}>{lbl}{id==="fotosPorLeer"&&nFotosPend>0&&<span className="tab-badge">{nFotosPend}</span>}</button>
             ))}
           </div>}
+          {esAdmin&&!bannerPagosOculto&&tab!=="pagosProgramados"&&(()=>{
+            const pa=pagosEnAlerta(dataCruda);if(!pa.length)return null;
+            const venc=pa.filter(a=>a.dias<0).length;
+            return(<div style={{background:venc?"rgba(239,68,68,.1)":"rgba(245,158,11,.1)",border:`1px solid ${venc?"rgba(239,68,68,.35)":"rgba(245,158,11,.4)"}`,borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:13,display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+              <span style={{flex:1,minWidth:200}}>🔔 <strong>{pa.length}</strong> pago(s) por hacer{venc>0&&<> — <strong style={{color:"var(--red)"}}>{venc} vencido(s)</strong></>}. Próximo: <strong>{pa[0].concepto}</strong> · {fechaDMY(pa[0].fechaVenc)} · S/ {(+pa[0].monto||0).toFixed(2)}.</span>
+              <button className="btn btn-primary btn-sm" onClick={()=>setTab("pagosProgramados")}>Ver pagos</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>setBannerPagosOculto(true)}>Ocultar</button>
+            </div>);
+          })()}
           {esAdmin&&!bannerCredOculto&&tab!=="creditos"&&(()=>{
             const ca=cuotasEnAlerta(dataCruda,7);if(!ca.length)return null;
             const venc=ca.filter(a=>a.dias<0).length;
