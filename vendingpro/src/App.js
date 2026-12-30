@@ -4204,8 +4204,8 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
             <span style={{fontSize:11,color:"var(--muted)"}}>Inventario al costo: <strong style={{color:"var(--text)"}}>{fmt(valorStock)}</strong></span>
             <button className={"btn btn-sm "+(verPos?"btn-primary":"btn-secondary")} onClick={()=>setVerPos(!verPos)} title="Muestra cuánto ganas si te pagan con tarjeta o QR (descuenta la comisión del POS)">💳 Con POS</button>
             {verPos&&<label style={{fontSize:11,color:"var(--muted)"}}>Meta <input type="number" value={metaPos} onChange={e=>setMetaPos(e.target.value)} style={{width:52,padding:"3px 6px"}}/>%</label>}
-            <button className="btn btn-secondary btn-sm" onClick={()=>setNuevoLote({proveedorId:"",tipo:"Factura",factura:"",fecha:ahoraLocal().fecha,total:"",q:"",filas:{}})}>📦 Nuevo lote</button>
-            <button className="btn btn-primary btn-sm" onClick={abrirNuevo}><Icon name="plus" size={13}/> Agregar</button>
+            <button className="btn btn-primary" style={{fontWeight:800}} title="Registrar la mercadería de un comprobante (factura, boleta o guía)" onClick={()=>setNuevoLote({proveedorId:"",tipo:"Factura",factura:"",fecha:ahoraLocal().fecha,total:"",q:"",filas:{}})}>📦 Ingresar lote</button>
+            <button className="btn btn-secondary btn-sm" onClick={abrirNuevo} style={{fontWeight:700}}>➕ Nuevo producto</button>
           </div>
         </div>
         <div className="table-wrap"><table>
@@ -4283,9 +4283,9 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
         </div>
 
         <div style={{fontSize:11,fontWeight:700,color:"var(--accent)",textTransform:"uppercase",margin:"14px 0 6px",paddingTop:10,borderTop:"1px solid rgba(245,158,11,.2)"}}>📦 Stock en almacén</div>
-        <div style={{fontSize:11,color:"var(--muted)",marginBottom:8}}>{editando?"Corrige aquí la cantidad actual. Para sumar unidades usa el botón ➕ de la lista.":"Opcional: puedes dejarlo vacío y registrarlo después, editando el producto."}</div>
+        {!!editando?<div style={{fontSize:11,color:"var(--muted)",marginBottom:8}}>{editando?"Corrige aquí la cantidad actual. Para sumar unidades usa el botón ➕ de la lista.":"Opcional: puedes dejarlo vacío y registrarlo después, editando el producto."}</div>:<div style={{fontSize:11,color:"var(--muted)",marginBottom:8}}>📦 El stock de un producto nuevo entra con <strong>«Ingresar lote»</strong> (con su comprobante). Aquí solo se crea el producto.</div>}
         <div className="form-row">
-          <div className="form-group"><label>{editando?"Cantidad en stock":"Cantidad inicial"}</label><input type="number" min="0" value={form.cantidad} onChange={e=>setForm({...form,cantidad:e.target.value})} placeholder="0" disabled={!esAdmin} title={esAdmin?"":"Solo el administrador puede cambiar cantidades. El stock entra con «📦 Nuevo lote»."}/>{!esAdmin&&<div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>🔒 El stock entra solo con «📦 Nuevo lote» (comprobante). Solo el administrador ajusta cantidades.</div>}{!!editando&&lotesDe(data,editando.id,false).length>0&&<div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>Si la cambias, se registra como ajuste de inventario en los lotes.</div>}</div>
+          {!!editando&&<div className="form-group"><label>{editando?"Cantidad en stock":"Cantidad inicial"}</label><input type="number" min="0" value={form.cantidad} onChange={e=>setForm({...form,cantidad:e.target.value})} placeholder="0" disabled={!esAdmin} title={esAdmin?"":"Solo el administrador puede cambiar cantidades. El stock entra con «📦 Nuevo lote»."}/>{!esAdmin&&<div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>🔒 El stock entra solo con «📦 Nuevo lote» (comprobante). Solo el administrador ajusta cantidades.</div>}{!!editando&&lotesDe(data,editando.id,false).length>0&&<div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>Si la cambias, se registra como ajuste de inventario en los lotes.</div>}</div>}
           <div className="form-group"><label>Stock mínimo</label><input type="number" min="0" value={form.minimo} onChange={e=>setForm({...form,minimo:e.target.value})} placeholder="10"/></div>
         </div>
         <div className="form-row">
