@@ -4321,7 +4321,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
           <div className="form-group"><input value={nuevoLote.q} onChange={e=>setNuevoLote({...nuevoLote,q:e.target.value})} placeholder="🔍 Buscar producto…"/></div>
           <div style={{overflowY:"auto",flex:1,border:"1px solid var(--border)",borderRadius:10}}>
             <table style={{width:"100%"}}>
-              <thead><tr><th>Producto</th><th style={{width:90}}>Cantidad</th><th style={{width:110}}>Costo compra (S/)</th><th style={{width:110}}>Precio sugerido (S/)</th><th style={{width:80}}>% ganancia</th><th style={{width:150}}>Vencimiento</th></tr></thead>
+              <thead><tr><th>Producto</th><th style={{width:90}}>Cantidad</th><th style={{width:110}}>Costo compra (S/)</th><th style={{width:110}}>Precio sugerido (S/)</th><th style={{width:80}}>% ganancia</th><th style={{width:150}}>Vencimiento (opcional)</th></tr></thead>
               <tbody>
                 {lista.length===0&&<tr><td colSpan={6} style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Sin productos</td></tr>}
                 {lista.map(p=>{const f=fl[p.id]||{};const act=+f.cantidad>0;return(
