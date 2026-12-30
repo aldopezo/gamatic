@@ -4006,6 +4006,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
   const [precioEdit,setPrecioEdit]=useState("");
   const [editandoPrecioId,setEditandoPrecioId]=useState(null);
   const [confirmDel,setConfirmDel]=useState(null);
+  const [vaciar,setVaciar]=useState(null); // {paso:1|2,texto,haciendo}
   const [nuevoLote,setNuevoLote]=useState(null); // {proveedorId,factura,q,filas:{[productoId]:{cantidad,costo,fechaVenc}}}
   const [guardandoLote,setGuardandoLote]=useState(false);
   const [entrada,setEntrada]=useState(null); // {producto, cantidad, fechaVenc, costo, proveedorId, factura}
@@ -4118,6 +4119,20 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
       if(recargar)await recargar();
     }catch(err){alert("No se pudo eliminar el producto: "+(err.message||err));}
   };
+  const resumenVaciar=()=>{const ids=new Set((data.productos||[]).map(p=>p.id));let uds=0,lts=0,val=0;
+    ids.forEach(pid=>lotesDe(data,pid).forEach(l=>{if(l.cantidadActual>0){lts++;uds+=l.cantidadActual;val+=l.cantidadActual*(+l.costoUnitario||0);}}));
+    const sinLote=(data.stock||[]).filter(x=>ids.has(x.productoId)&&(+x.cantidad||0)>0&&lotesDe(data,x.productoId).length===0).reduce((t,x)=>t+(+x.cantidad||0),0);
+    return{uds:uds+sinLote,lts,val,prods:ids.size};};
+  const vaciarStock=async()=>{
+    if(!vaciar||vaciar.haciendo)return;setVaciar({...vaciar,haciendo:true});
+    try{
+      const ids=(data.productos||[]).map(p=>p.id);let n=0;
+      for(const pid of ids){for(const l of lotesDe(data,pid)){if(l.cantidadActual>0){await moverLoteRPC({loteId:l.id,tipo:"ajuste",cantidad:l.cantidadActual,motivo:"Vaciado total del stock",usuario:usuarioNombre,nota:"Stock vaciado por el administrador"});n++;}}}
+      if(ids.length){const {error}=await supabase.from("stock").update({cantidad:0}).in("producto_id",ids);if(error)throw error;}
+      notificar("Stock vaciado ("+n+" lote(s) puestos en 0)");setVaciar(null);
+      if(recargar)await recargar();
+    }catch(err){alert("No se pudo vaciar el stock: "+(err.message||err));setVaciar(null);if(recargar)await recargar();}
+  };
   const guardarNuevoLote=async()=>{
     const nl=nuevoLote;if(!nl||guardandoLote)return;
     const prov=(data.proveedores||[]).find(x=>x.id===nl.proveedorId);
@@ -4206,6 +4221,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
             {verPos&&<label style={{fontSize:11,color:"var(--muted)"}}>Meta <input type="number" value={metaPos} onChange={e=>setMetaPos(e.target.value)} style={{width:52,padding:"3px 6px"}}/>%</label>}
             <button className="btn btn-primary" style={{fontWeight:800}} title="Registrar la mercadería de un comprobante (factura, boleta o guía)" onClick={()=>setNuevoLote({proveedorId:"",tipo:"Factura",factura:"",fecha:ahoraLocal().fecha,total:"",q:"",filas:{}})}>📦 Ingresar lote</button>
             <button className="btn btn-secondary btn-sm" onClick={abrirNuevo} style={{fontWeight:700}}>➕ Nuevo producto</button>
+            {esAdmin&&<button className="btn btn-danger btn-sm" title="Pone en 0 todo el stock del almacén (queda registrado como ajuste)" onClick={()=>{const r=resumenVaciar();if(r.uds<=0){alert("No hay stock para vaciar.");return;}if(window.confirm("⚠️ VACIAR STOCK\n\nVas a poner en 0 "+r.uds+" unidad(es) de "+r.lts+" lote(s) (valor al costo S/ "+r.val.toFixed(2)+").\n\n¿Quieres continuar?"))setVaciar({paso:2,texto:""});}}>🗑️ Vaciar stock</button>}
           </div>
         </div>
         <div className="table-wrap"><table>
@@ -4344,6 +4360,14 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
           </div>
         </div></div>);
       })()}
+
+      {vaciar&&(()=>{const r=resumenVaciar();const ok=vaciar.texto.trim().toUpperCase()==="VACIAR";return(
+        <div className="modal-overlay"><div className="modal" style={{maxWidth:440}}>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}><h3 style={{margin:0,color:"var(--red)"}}>🗑️ Confirmación final</h3><CloseBtn onClick={()=>!vaciar.haciendo&&setVaciar(null)}/></div>
+          <div className="info-box" style={{borderColor:"var(--red)"}}>Se pondrán en <strong>0</strong> <strong>{r.uds}</strong> unidad(es) de <strong>{r.lts}</strong> lote(s), valor al costo <strong>S/ {r.val.toFixed(2)}</strong>. Los productos y el historial de lotes se conservan; cada lote queda con un ajuste «Vaciado total del stock». Para volver a tener stock tendrás que ingresar nuevos lotes.</div>
+          <div className="form-group"><label>Escribe <strong>VACIAR</strong> para confirmar</label><input autoFocus value={vaciar.texto} onChange={e=>setVaciar({...vaciar,texto:e.target.value})} placeholder="VACIAR"/></div>
+          <div className="modal-actions"><button className="btn btn-secondary" disabled={vaciar.haciendo} onClick={()=>setVaciar(null)}>Cancelar</button><button className="btn btn-danger" disabled={!ok||vaciar.haciendo} onClick={vaciarStock}>{vaciar.haciendo?"Vaciando…":"Sí, vaciar todo el stock"}</button></div>
+        </div></div>);})()}
 
       {entrada&&(()=>{
         const s=stockDe(entrada.producto.id);
