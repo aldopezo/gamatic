@@ -1498,14 +1498,14 @@ function LotesProveedores({data,sesionUsuario=null,recargar=null,esAdmin=false,v
                   const tot=ls.reduce((t,l)=>t+(l.cantidadInicial||0)*(+l.costoUnitario||0),0);
                   return(<Fragment key={i.id}>
                     <tr style={{cursor:"pointer"}} onClick={()=>setIngAbierto(abierto?null:i.id)}>
-                      <td>{i.fecha}</td><td>{i.hora||"—"}</td><td><strong>{i.proveedorNombre}</strong></td><td>{i.factura||"—"}</td>
-                      <td>{ls.length}</td><td>{uni}</td><td>{fmt(tot)}</td><td style={{color:"var(--muted)"}}>{i.usuarioNombre||"—"}{i.editadoPor&&<div style={{fontSize:10,color:"var(--amber)"}}>✏️ editado por {i.editadoPor}</div>}</td>
+                      <td>{i.fecha}</td><td>{i.hora||"—"}</td><td><strong>{i.proveedorNombre}</strong></td><td>{i.tipoComprobante?i.tipoComprobante+" ":""}{i.factura||"—"}</td>
+                      <td>{ls.length}</td><td>{uni}</td><td>{fmt(tot)}{i.totalComprobante!=null&&Math.abs(tot-(+i.totalComprobante))>0.05&&<div style={{fontSize:10,color:"var(--amber)"}}>comprobante: {fmt(i.totalComprobante)}</div>}</td><td style={{color:"var(--muted)"}}>{i.usuarioNombre||"—"}{i.editadoPor&&<div style={{fontSize:10,color:"var(--amber)"}}>✏️ editado por {i.editadoPor}</div>}</td>
                       <td style={{whiteSpace:"nowrap"}}><button className="btn btn-secondary btn-sm">{abierto?"▲ Ocultar":"▼ Ver productos"}</button>{esAdmin&&<button className="btn btn-secondary btn-sm" style={{marginLeft:4}} onClick={ev=>{ev.stopPropagation();abrirEditarIng(i);}}>✏️ Editar</button>}</td>
                     </tr>
                     {abierto&&<tr><td colSpan={9} style={{background:"rgba(0,0,0,.03)",padding:"8px 14px"}}>
                       <table style={{width:"100%"}}>
-                        <thead><tr><th>Producto</th><th>Cantidad</th><th>Costo unit.</th><th>Subtotal</th><th>Vence</th><th>Quedan</th></tr></thead>
-                        <tbody>{ls.map(l=><tr key={l.id}><td>{prodDe(l.productoId)?.nombre||"—"}</td><td>{l.cantidadInicial}</td><td>{fmt(l.costoUnitario)}</td><td>{fmt((l.cantidadInicial||0)*(+l.costoUnitario||0))}</td><td>{l.fechaVencimiento||"Sin fecha"}</td><td>{l.cantidadActual}</td></tr>)}</tbody>
+                        <thead><tr><th>Producto</th><th>Cantidad</th><th>Costo compra</th><th>Precio sugerido</th><th>Subtotal</th><th>Vence</th><th>Quedan</th></tr></thead>
+                        <tbody>{ls.map(l=><tr key={l.id}><td>{prodDe(l.productoId)?.nombre||"—"}</td><td>{l.cantidadInicial}</td><td>{fmt(l.costoUnitario)}</td><td>{l.precioSugerido?fmt(l.precioSugerido):"—"}</td><td>{fmt((l.cantidadInicial||0)*(+l.costoUnitario||0))}</td><td>{l.fechaVencimiento||"Sin fecha"}</td><td>{l.cantidadActual}</td></tr>)}</tbody>
                       </table>
                     </td></tr>}
                   </Fragment>);
@@ -3953,7 +3953,7 @@ const moverLoteRPC=async({loteId,tipo,cantidad,fecha,maquinaId,motivo,usuario,no
 };
 
 // ─── PRODUCTOS ────────────────────────────────────────────────────────────────
-function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre=""}){
+function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="",esAdmin=false}){
   const [busqueda,setBusqueda]=useState("");
   const [filtro,setFiltro]=useState("todos"); // todos | bajo | vence | sinstock
   const [modal,setModal]=useState(false);
@@ -4010,7 +4010,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
       const s=editando?stockDe(editando.id):null;
       const tieneLotes=lotesDe(data,pid,false).length>0;
       const actual=s?(+s.cantidad||0):0;
-      const nuevo=form.cantidad===""?actual:+form.cantidad;
+      const nuevo=(form.cantidad===""||!esAdmin)?actual:+form.cantidad;
       const dif=nuevo-actual;
       if(!tieneLotes&&dif>0){
         const prov=(data.proveedores||[]).find(x=>(x.nombre||"").trim().toLowerCase()===(form.proveedor||"").trim().toLowerCase());
@@ -4079,16 +4079,22 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
     const lineas=Object.entries(nl.filas).filter(([,f])=>+f.cantidad>0);
     if(!prov){alert("Elige el proveedor del recibo.");return;}
     if(lineas.length===0){alert("Pon la cantidad de al menos un producto.");return;}
+    if(!String(nl.factura||"").trim()){alert("Escribe el número del comprobante (ej.: F001-1234).");return;}
+    if(!nl.fecha){alert("Pon la fecha del comprobante.");return;}
+    {const sumaC=lineas.reduce((t,[pid,f])=>{const pp=(data.productos||[]).find(x=>x.id===pid);const c=+f.costo>0?+f.costo:(+pp?.costo||0);return t+(+f.cantidad)*c;},0);
+     if(nl.total!==""&&Math.abs(sumaC-(+nl.total))>0.05&&!window.confirm("La suma de los productos es S/ "+sumaC.toFixed(2)+" pero el total del comprobante es S/ "+(+nl.total).toFixed(2)+" (diferencia S/ "+(sumaC-(+nl.total)).toFixed(2)+").\n\n¿Guardar de todos modos?"))return;}
     setGuardandoLote(true);
     try{
       const ahora=ahoraLocal();const ingId=uid();
-      await save("ingresosLote",ingId,{id:ingId,fecha:ahora.fecha,hora:ahora.hora.slice(0,5),proveedorId:prov.id,proveedorNombre:prov.nombre,factura:nl.factura||null,usuarioNombre:usuarioNombre||""});
+      const fechaComp=nl.fecha||ahora.fecha;
+      await save("ingresosLote",ingId,{id:ingId,fecha:fechaComp,hora:ahora.hora.slice(0,5),proveedorId:prov.id,proveedorNombre:prov.nombre,factura:nl.factura||null,tipoComprobante:nl.tipo||null,totalComprobante:nl.total===""?null:+nl.total,usuarioNombre:usuarioNombre||""});
       const idsLotes=[];
       for(const [pid,f] of lineas){
         const p=(data.productos||[]).find(x=>x.id===pid);if(!p)continue;
         const n=+f.cantidad;const costo=+f.costo>0?+f.costo:(+p.costo||0);
-        const idL=await crearLoteRPC({productoId:pid,proveedorId:prov.id,proveedorNombre:prov.nombre,cantidad:n,costo,fechaIngreso:ahora.fecha,fechaVenc:f.fechaVenc,factura:nl.factura,nota:"Nuevo lote",usuario:usuarioNombre});
+        const idL=await crearLoteRPC({productoId:pid,proveedorId:prov.id,proveedorNombre:prov.nombre,cantidad:n,costo,fechaIngreso:fechaComp,fechaVenc:f.fechaVenc,factura:nl.factura,nota:"Nuevo lote",usuario:usuarioNombre});
         idsLotes.push(idL);
+        if(+f.precio>0){const {error:ep}=await supabase.from("lotes").update({precio_sugerido:+f.precio}).eq("id",idL);if(ep)throw ep;}
         // El costo del producto pasa a ser el promedio ponderado de los lotes con stock
         const ls=[...lotesDe(data,pid),{cantidadActual:n,costoUnitario:costo}];
         const u=ls.reduce((t,l)=>t+l.cantidadActual,0);
@@ -4153,7 +4159,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
             <span style={{fontSize:11,color:"var(--muted)"}}>Inventario al costo: <strong style={{color:"var(--text)"}}>{fmt(valorStock)}</strong></span>
             <button className={"btn btn-sm "+(verPos?"btn-primary":"btn-secondary")} onClick={()=>setVerPos(!verPos)} title="Muestra cuánto ganas si te pagan con tarjeta o QR (descuenta la comisión del POS)">💳 Con POS</button>
             {verPos&&<label style={{fontSize:11,color:"var(--muted)"}}>Meta <input type="number" value={metaPos} onChange={e=>setMetaPos(e.target.value)} style={{width:52,padding:"3px 6px"}}/>%</label>}
-            <button className="btn btn-secondary btn-sm" onClick={()=>setNuevoLote({proveedorId:"",factura:"",q:"",filas:{}})}>📦 Nuevo lote</button>
+            <button className="btn btn-secondary btn-sm" onClick={()=>setNuevoLote({proveedorId:"",tipo:"Factura",factura:"",fecha:ahoraLocal().fecha,total:"",q:"",filas:{}})}>📦 Nuevo lote</button>
             <button className="btn btn-primary btn-sm" onClick={abrirNuevo}><Icon name="plus" size={13}/> Agregar</button>
           </div>
         </div>
@@ -4193,7 +4199,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
                   ?<span style={{color:"var(--muted)",fontSize:11}}>—</span>
                   :<span style={{fontSize:11,fontWeight:600,color:dias<=7?"var(--red)":dias<=30?"var(--accent)":"var(--muted)"}}>{s.fechaVenc}{dias<=30&&<span style={{marginLeft:3,fontSize:9}}>{dias<=0?"⚠️ Vencido":dias<=7?"⚠️ "+dias+"d":"⚡ "+dias+"d"}</span>}</span>}</td>
                 <td><div style={{display:"flex",gap:5}}>
-                  <button className="btn btn-secondary btn-sm" title="Ingreso de stock" onClick={()=>setEntrada({producto:p,cantidad:"",fechaVenc:"",costo:String(p.costo??""),proveedorId:((data.proveedores||[]).find(x=>(x.nombre||"").trim().toLowerCase()===(p.proveedor||"").trim().toLowerCase())||{}).id||"",factura:""})}>➕</button>
+                  {esAdmin&&<button className="btn btn-secondary btn-sm" title="Ingreso de stock" onClick={()=>setEntrada({producto:p,cantidad:"",fechaVenc:"",costo:String(p.costo??""),proveedorId:((data.proveedores||[]).find(x=>(x.nombre||"").trim().toLowerCase()===(p.proveedor||"").trim().toLowerCase())||{}).id||"",factura:""})}>➕</button>}
                   <button className="btn btn-secondary btn-sm" title="Editar" onClick={()=>abrirEditar(p)}><Icon name="edit" size={12}/></button>
                   {!soloEditar&&<button className="btn btn-danger btn-sm" title="Eliminar" onClick={()=>setConfirmDel(p)}><Icon name="trash" size={12}/></button>}
                 </div></td>
@@ -4234,7 +4240,7 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
         <div style={{fontSize:11,fontWeight:700,color:"var(--accent)",textTransform:"uppercase",margin:"14px 0 6px",paddingTop:10,borderTop:"1px solid rgba(245,158,11,.2)"}}>📦 Stock en almacén</div>
         <div style={{fontSize:11,color:"var(--muted)",marginBottom:8}}>{editando?"Corrige aquí la cantidad actual. Para sumar unidades usa el botón ➕ de la lista.":"Opcional: puedes dejarlo vacío y registrarlo después, editando el producto."}</div>
         <div className="form-row">
-          <div className="form-group"><label>{editando?"Cantidad en stock":"Cantidad inicial"}</label><input type="number" min="0" value={form.cantidad} onChange={e=>setForm({...form,cantidad:e.target.value})} placeholder="0"/>{!!editando&&lotesDe(data,editando.id,false).length>0&&<div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>Si la cambias, se registra como ajuste de inventario en los lotes.</div>}</div>
+          <div className="form-group"><label>{editando?"Cantidad en stock":"Cantidad inicial"}</label><input type="number" min="0" value={form.cantidad} onChange={e=>setForm({...form,cantidad:e.target.value})} placeholder="0" disabled={!esAdmin} title={esAdmin?"":"Solo el administrador puede cambiar cantidades. El stock entra con «📦 Nuevo lote»."}/>{!esAdmin&&<div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>🔒 El stock entra solo con «📦 Nuevo lote» (comprobante). Solo el administrador ajusta cantidades.</div>}{!!editando&&lotesDe(data,editando.id,false).length>0&&<div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>Si la cambias, se registra como ajuste de inventario en los lotes.</div>}</div>
           <div className="form-group"><label>Stock mínimo</label><input type="number" min="0" value={form.minimo} onChange={e=>setForm({...form,minimo:e.target.value})} placeholder="10"/></div>
         </div>
         <div className="form-row">
@@ -4259,26 +4265,33 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
                 <option value="">— Elige el proveedor —</option>
                 {(data.proveedores||[]).slice().sort((a,b)=>(a.nombre||"").localeCompare(b.nombre||"")).map(pv=><option key={pv.id} value={pv.id}>{pv.nombre}</option>)}
               </select></div>
-            <div className="form-group"><label>N° de recibo / factura (opcional)</label><input value={nuevoLote.factura} onChange={e=>setNuevoLote({...nuevoLote,factura:e.target.value})} placeholder="Ej.: F001-1234"/></div>
+            <div className="form-group"><label>Tipo de comprobante</label>
+              <select value={nuevoLote.tipo||"Factura"} onChange={e=>setNuevoLote({...nuevoLote,tipo:e.target.value})}>{["Factura","Boleta","Guía de remisión","Recibo","Otro"].map(t=><option key={t}>{t}</option>)}</select></div>
+          </div>
+          <div className="form-row">
+            <div className="form-group"><label>N° de comprobante *</label><input value={nuevoLote.factura} onChange={e=>setNuevoLote({...nuevoLote,factura:e.target.value})} placeholder="Ej.: F001-1234"/></div>
+            <div className="form-group"><label>Fecha del comprobante *</label><input type="date" value={nuevoLote.fecha||""} onChange={e=>setNuevoLote({...nuevoLote,fecha:e.target.value})}/></div>
+            <div className="form-group"><label>Total del comprobante (S/)</label><input type="number" step="0.01" value={nuevoLote.total||""} onChange={e=>setNuevoLote({...nuevoLote,total:e.target.value})} placeholder="Para verificar"/></div>
           </div>
           <div className="form-group"><input value={nuevoLote.q} onChange={e=>setNuevoLote({...nuevoLote,q:e.target.value})} placeholder="🔍 Buscar producto…"/></div>
           <div style={{overflowY:"auto",flex:1,border:"1px solid var(--border)",borderRadius:10}}>
             <table style={{width:"100%"}}>
-              <thead><tr><th>Producto</th><th style={{width:90}}>Cantidad</th><th style={{width:110}}>Costo unit. (S/)</th><th style={{width:150}}>Vencimiento</th></tr></thead>
+              <thead><tr><th>Producto</th><th style={{width:90}}>Cantidad</th><th style={{width:110}}>Costo compra (S/)</th><th style={{width:110}}>Precio sugerido (S/)</th><th style={{width:150}}>Vencimiento</th></tr></thead>
               <tbody>
-                {lista.length===0&&<tr><td colSpan={4} style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Sin productos</td></tr>}
+                {lista.length===0&&<tr><td colSpan={5} style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Sin productos</td></tr>}
                 {lista.map(p=>{const f=fl[p.id]||{};const act=+f.cantidad>0;return(
                   <tr key={p.id} style={{background:act?"rgba(16,185,129,.07)":"transparent"}}>
                     <td><strong style={{fontSize:12}}>{p.nombre}</strong></td>
                     <td><input type="number" min="0" value={f.cantidad||""} onChange={e=>setFila(p.id,"cantidad",e.target.value)} placeholder="0" style={{width:"100%",padding:"6px 8px"}}/></td>
                     <td><input type="number" min="0" step="0.01" value={f.costo||""} onChange={e=>setFila(p.id,"costo",e.target.value)} placeholder="S/" style={{width:"100%",padding:"6px 8px"}}/></td>
+                    <td><input type="number" min="0" step="0.01" value={f.precio||""} onChange={e=>setFila(p.id,"precio",e.target.value)} placeholder={p.precioVenta?String(p.precioVenta):"S/"} style={{width:"100%",padding:"6px 8px"}}/></td>
                     <td><input type="date" value={f.fechaVenc||""} onChange={e=>setFila(p.id,"fechaVenc",e.target.value)} style={{width:"100%",padding:"6px 8px"}}/></td>
                   </tr>);})}
               </tbody>
             </table>
           </div>
           <div className="modal-actions" style={{marginTop:12,display:"flex",alignItems:"center",gap:8}}>
-            <span style={{fontSize:12,color:"var(--muted)",marginRight:"auto"}}>{conCant.length} producto(s) · {conCant.reduce((t,[,f])=>t+(+f.cantidad||0),0)} unidades</span>
+            <span style={{fontSize:12,color:"var(--muted)",marginRight:"auto"}}>{conCant.length} producto(s) · {conCant.reduce((t,[,f])=>t+(+f.cantidad||0),0)} unidades · suma S/ {conCant.reduce((t,[pid,f])=>{const pp=(data.productos||[]).find(x=>x.id===pid);return t+(+f.cantidad)*((+f.costo>0?+f.costo:(+pp?.costo||0)));},0).toFixed(2)}{nuevoLote.total!==""&&nuevoLote.total!=null?" de S/ "+(+nuevoLote.total).toFixed(2):""}</span>
             <button className="btn btn-secondary" onClick={()=>setNuevoLote(null)}>Cancelar</button>
             <button className="btn btn-primary" disabled={guardandoLote} onClick={guardarNuevoLote}>{guardandoLote?"Guardando…":"Guardar lote"}</button>
           </div>
@@ -11675,11 +11688,11 @@ export default function App(){
     case "mapaMaquinas": return <MapaMaquinas data={data} save={saveWrapped}/>;
     case "mihorario":    return <MiHorario data={data} save={saveWrapped} puedeComentarMaq={esAbastecedor||esAdmin} sesionUsuario={sesionUsuario}/>;
     case "gastos":       return <GastosAdicionales data={data} save={saveWrapped} del={delWrapped} sesionUsuario={sesionUsuario}/>;
-    case "productos":    return <Productos data={data} save={saveWrapped} del={delWrapped} soloEditar={esAlmacenero} recargar={()=>loadAll(true)} usuarioNombre={sesionUsuario?.nombre||""}/>;
+    case "productos":    return <Productos data={data} save={saveWrapped} del={delWrapped} soloEditar={esAlmacenero} esAdmin={esAdmin} recargar={()=>loadAll(true)} usuarioNombre={sesionUsuario?.nombre||""}/>;
     case "precios":      return <ListaPrecios data={data}/>;
     case "proveedores":  return <Proveedores data={data} save={saveWrapped} del={delWrapped} soloEditar={esAlmacenero}/>;
     case "maquinas":     return <Maquinas data={dataBruta} save={saveWrapped} del={delWrapped} esAdmin={esAdmin} esAbastecedor={esAbastecedor} soloEditar={esAlmacenero}/>;
-    case "stock":        return <Stock data={data} save={saveWrapped} del={delWrapped} soloLectura={esAbastecedor} esAdmin={esAdmin}/>;
+    case "stock":        return <Stock data={data} save={saveWrapped} del={delWrapped} soloLectura={esAbastecedor||!esAdmin} esAdmin={esAdmin}/>;
     case "traslados":    return <Traslados data={data} save={saveWrapped} saveMulti={async(...args)=>{pausePolling();try{await saveMulti(...args);}finally{setTimeout(resumePolling,2000);}}} del={delWrapped} usuario={nombreUsuario} esAdmin={esAdmin} soloLectura={false} recargar={()=>loadAll(true)}/>;
     case "ventas":       return <Ventas data={data} save={saveWrapped} del={delWrapped} esAdmin={esAdmin} soloLectura={esAbastecedor}/>;
     case "cobranzas":    return <Cobranzas data={data} save={saveWrapped} del={delWrapped} usuario={nombreUsuario} esAdmin={esAdmin} maqsFiltro={maqsAsignadasHoy} sesionUsuario={sesionUsuario}/>;
