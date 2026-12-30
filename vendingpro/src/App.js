@@ -379,6 +379,8 @@ const toSnake=(obj)=>{
 
 function useFirebase(){
   const [data,setData]=useState(null);
+  const [errorCarga,setErrorCarga]=useState("");
+  const cargadoRef=useRef(false);const intentosCarga=useRef(0);
   const [syncCount,setSyncCount]=useState(0);
   const syncing=syncCount>0;
   const incSync=()=>setSyncCount(n=>n+1);
@@ -405,8 +407,17 @@ function useFirebase(){
         const cols=t==='ventas_atento'?COLS_ATENTO:'*';
         let todo=[];
         for(let desde=0;;desde+=1000){
-          const {data:rows,error}=await supabase.from(t).select(cols).order('id',{ascending:true}).range(desde,desde+999);
-          if(error)return {data:todo.length?todo:null,error};
+          // Cada página se reintenta (hasta 3 veces, con tope de 25 s): un fallo suelto de red ya no deja la app cargando para siempre
+          let rows=null,error=null;
+          for(let intento=0;intento<3;intento++){
+            try{
+              const r=await Promise.race([supabase.from(t).select(cols).order('id',{ascending:true}).range(desde,desde+999),new Promise((_,rej)=>setTimeout(()=>rej(new Error('tiempo agotado')),25000))]);
+              rows=r.data;error=r.error||null;
+            }catch(e){rows=null;error=e;}
+            if(!error)break;
+            await new Promise(r=>setTimeout(r,700*(intento+1)));
+          }
+          if(error)throw new Error('No se pudo leer «'+t+'»: '+(error.message||error));
           todo=todo.concat(rows||[]);
           if(!rows||rows.length<1000)break;
         }
@@ -438,6 +449,7 @@ function useFirebase(){
         usuarios,listasPrecios,cafeteras,ventasCafeteras,planogramas,ventasAtento,roles,fotosMaquina,repuestos,lotes,devolucionesClientes,recargas,recomendaciones,ingresosLote,contratosPos,niubizReportes,pagosProveedor,depositosPos,presupuestos,zonas,creditos,creditosCuotas,boletasDiarias,pagosProgramados,
         horario:horarioObj,
       };
+      cargadoRef.current=true;intentosCarga.current=0;setErrorCarga("");
       // Solo actualiza si los datos cambiaron — evita re-renders innecesarios que cierran modales
       setData(prev=>{
         if(prev&&JSON.stringify(prev)===JSON.stringify(newData))return prev;
@@ -445,6 +457,11 @@ function useFirebase(){
       });
     }catch(err){
       console.error('Error cargando datos:',err);
+      // Si ya había datos en pantalla se conservan; si es la primera carga se reintenta sola
+      if(!cargadoRef.current&&mountedRef.current){
+        intentosCarga.current+=1;setErrorCarga((err&&err.message)||'No se pudo conectar');
+        if(intentosCarga.current<=6)setTimeout(()=>{if(mountedRef.current&&!cargadoRef.current)loadAll(true);},3000);
+      }
     }
   },[]);
 
@@ -517,7 +534,7 @@ function useFirebase(){
     }
   };
 
-  return{data,save,saveMulti,del,syncing,pausePolling,resumePolling,loadAll};
+  return{data,save,saveMulti,del,syncing,pausePolling,resumePolling,loadAll,errorCarga};
 }
 
 
@@ -11645,7 +11662,7 @@ function SelectorZona({zonas,maquinas,valor,onChange,permitidas}){
   );
 }
 export default function App(){
-  const{data:dataCruda,save,saveMulti,del,syncing,pausePolling,resumePolling,loadAll}=useFirebase();
+  const{data:dataCruda,save,saveMulti,del,syncing,pausePolling,resumePolling,loadAll,errorCarga}=useFirebase();
   const [zona,setZonaSt]=useState(()=>{try{return localStorage.getItem("gamar_zona")||"todas";}catch(e){return "todas";}});
   const setZona=(z)=>{setZonaSt(z);try{localStorage.setItem("gamar_zona",z);}catch(e){}};
   const dataBruta=useMemo(()=>filtrarZona(dataCruda,zona),[dataCruda,zona]);
@@ -11723,7 +11740,7 @@ export default function App(){
     if(ids.length&&!ids.includes(tab))setTab(ids[0]);
   },[data,usuario,tab,sesionUsuario]);
 
-  if(!data)return(<><style>{css}</style><div className="loading"><div className="spinner"><Icon name="spin" size={42}/></div><p>Conectando con la base de datos...</p></div></>);
+  if(!data)return(<><style>{css}</style><div className="loading"><div className="spinner"><Icon name="spin" size={42}/></div><p>Conectando con la base de datos...</p>{errorCarga&&<div style={{marginTop:14,textAlign:"center",fontSize:12,color:"#f59e0b",maxWidth:340}}>⚠️ {errorCarga}<br/>Reintentando solo… <button className="btn btn-secondary btn-sm" style={{marginTop:8}} onClick={()=>loadAll(true)}>Reintentar ahora</button></div>}</div></>);
   // Link de registro ?registro=TOKEN
   const urlParams=new URLSearchParams(window.location.search);
   const regToken=urlParams.get("registro");
