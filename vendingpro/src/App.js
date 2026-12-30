@@ -3493,11 +3493,44 @@ function partirBoletas(monto,tope){
 // Ventas de cada día por zona: Atento (máquinas con POS) + cobranzas (máquinas sin POS)
 function ventasPorDiaZona(d){
   const maq=new Map((d.maquinas||[]).map(m=>[m.id,m]));
+  const prods=new Map((d.productos||[]).map(p=>[p.id,p.nombre]));
   const M={};
-  const add=(f,mid,monto)=>{const m=maq.get(mid);if(!m||!f||!(monto>0))return;const z=zonaDe(m);const k=f+"|"+z;const x=(M[k]=M[k]||{fecha:f,zona:z,monto:0,maqs:new Set()});x.monto+=monto;x.maqs.add(mid);};
-  (d.ventasAtento||[]).forEach(v=>add(v.fecha,v.maquinaId,(+v.totalIngreso>0?+v.totalIngreso:(+v.ingresoEfectivo||0)+(+v.ingresoYape||0)+(+v.ingresoTarjeta||0))));
-  (d.cobranzas||[]).forEach(c=>{const m=maq.get(c.maquinaId);if(m&&!m.conPos)add(c.fecha,c.maquinaId,+c.monto||0);});
+  const get=(f,mid)=>{const m=maq.get(mid);if(!m||!f)return null;const z=zonaDe(m);const k=f+"|"+z;return (M[k]=M[k]||{fecha:f,zona:z,monto:0,maqs:new Set(),items:{},resC:0});};
+  // Ventas reales de cada día (una fila por venta con su producto): así cada día suma solo lo vendido ese día
+  const conVentas=new Set();
+  (d.ventas||[]).forEach(v=>{
+    const ing=+v.ingreso||0;if(!(ing>0))return;
+    const x=get(String(v.fecha||"").slice(0,10),v.maquinaId);if(!x)return;
+    conVentas.add(v.maquinaId);
+    const ingC=Math.round(ing*100);const cant=Math.max(1,Math.round(+v.cantidad||1));
+    const unitC=Math.round(ingC/cant);
+    const nom=String(v.productoNombre||prods.get(v.productoId)||"Producto sin identificar").trim();
+    const k=nom+"|"+unitC;const it=(x.items[k]=x.items[k]||{nombre:nom,unitC,cant:0});it.cant+=cant;
+    x.resC+=ingC-unitC*cant;x.monto+=ing;x.maqs.add(v.maquinaId);
+  });
+  // Máquinas con reportes de Atento pero sin ventas detalladas: se usa el total del reporte (aproximado)
+  (d.ventasAtento||[]).forEach(v=>{if(conVentas.has(v.maquinaId))return;const x=get(v.fecha,v.maquinaId);if(!x)return;const t=(+v.totalIngreso>0?+v.totalIngreso:(+v.ingresoEfectivo||0)+(+v.ingresoYape||0)+(+v.ingresoTarjeta||0));if(!(t>0))return;x.monto+=t;x.resC+=Math.round(t*100);x.maqs.add(v.maquinaId);});
+  // Máquinas sin POS: lo cobrado
+  (d.cobranzas||[]).forEach(c=>{const m=maq.get(c.maquinaId);if(!m||m.conPos)return;const monto=+c.monto||0;if(!(monto>0))return;const x=get(c.fecha,c.maquinaId);if(!x)return;x.monto+=monto;x.resC+=Math.round(monto*100);x.maqs.add(c.maquinaId);});
   return Object.values(M).map(x=>({...x,monto:Math.round(x.monto*100)/100,nMaq:x.maqs.size,id:"bd-"+x.fecha+"-"+x.zona}));
+}
+// Reparte los productos de un día en boletas de hasta el tope (sin partir una unidad). Devuelve [{lineas:[{nombre,cant,unitC,c}],c}]
+function repartirBoletasItems(items,resC,tope){
+  const cap=Math.round((+tope||TOPE_BOLETA_DEF)*100);const out=[];let cur={lineas:[],c:0};
+  const cerrar=()=>{if(cur.c>0)out.push(cur);cur={lineas:[],c:0};};
+  const lista=Object.values(items||{}).filter(it=>it.cant>0&&it.unitC>0).sort((a,b)=>a.nombre.localeCompare(b.nombre,"es"));
+  lista.forEach(it=>{let u=it.cant;
+    while(u>0){
+      const fit=Math.floor((cap-cur.c)/it.unitC);
+      if(fit<=0){
+        if(cur.c>0){cerrar();continue;}
+        cur.lineas.push({nombre:it.nombre,cant:1,unitC:it.unitC,c:it.unitC});cur.c+=it.unitC;u--;cerrar();continue; // una unidad que sola pasa el tope
+      }
+      const take=Math.min(u,fit);cur.lineas.push({nombre:it.nombre,cant:take,unitC:it.unitC,c:take*it.unitC});cur.c+=take*it.unitC;u-=take;
+    }});
+  let r=Math.round(resC||0);
+  while(r>0){const room=cap-cur.c;if(room<=0){cerrar();continue;}const t=Math.min(room,r);cur.lineas.push({nombre:"Otras ventas del día (sin detalle de producto)",cant:1,unitC:t,c:t,resto:true});cur.c+=t;r-=t;}
+  cerrar();return out;
 }
 function BoletasDiarias({data,dataAll=null,save,del,sesionUsuario=null}){
   const hoy=ahoraLocal().fecha;const ayer=sumarDias(hoy,-1);
@@ -3511,7 +3544,7 @@ function BoletasDiarias({data,dataAll=null,save,del,sesionUsuario=null}){
   const zonaAct=data.zonaActual?data.zonaActual.nombre:null;
   const regs=new Map((data.boletasDiarias||[]).map(r=>[r.id,r]));
   const filas=ventasPorDiaZona(dataAll||data).filter(x=>(!zonaAct||x.zona===zonaAct)&&x.fecha>=desde&&x.fecha<=hasta).sort((a,b)=>b.fecha.localeCompare(a.fecha)||a.zona.localeCompare(b.zona))
-    .map(x=>{const r=regs.get(x.id);const partes=partirBoletas(x.monto,tope);return{...x,r,partes,emitida:!!(r&&r.emitida),cambio:!!(r&&r.emitida&&Math.abs((+r.monto||0)-x.monto)>0.005)};});
+    .map(x=>{const r=regs.get(x.id);const bols=repartirBoletasItems(x.items,x.resC,tope);const partes=bols.length?bols.map(b=>b.c/100):partirBoletas(x.monto,tope);return{...x,r,bols,partes,emitida:!!(r&&r.emitida),cambio:!!(r&&r.emitida&&Math.abs((+r.monto||0)-x.monto)>0.005)};});
   const lista=ver==="pend"?filas.filter(f=>!f.emitida||f.cambio):filas;
   const pend=filas.filter(f=>!f.emitida);
   const totPend=pend.reduce((a,f)=>a+f.monto,0);
@@ -3548,7 +3581,10 @@ function BoletasDiarias({data,dataAll=null,save,del,sesionUsuario=null}){
       const dias=[["Fecha de venta","Zona","Vendido (con IGV)","N.º de boletas","Estado","Serie y número"]];
       lista.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.zona.localeCompare(b.zona)).forEach(f=>dias.push([fechaDMY(f.fecha),f.zona,f.monto,f.partes.length,f.emitida?(f.cambio?"Emitida (cambió el monto)":"Emitida"):"Pendiente",(f.r&&f.r.series)||""]));
       const ws2=X.utils.aoa_to_sheet(dias);ws2["!cols"]=[{wch:14},{wch:14},{wch:18},{wch:14},{wch:24},{wch:24}];
-      const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Boletas");X.utils.book_append_sheet(wb,ws2,"Resumen por día");
+      const det=[["Fecha de venta","Zona","Boleta","Producto","Cantidad","Precio unit. (con IGV)","Importe"]];
+      lista.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.zona.localeCompare(b.zona)).forEach(f=>(f.bols||[]).forEach((b,i)=>b.lineas.forEach(l=>det.push([fechaDMY(f.fecha),f.zona,(i+1)+" de "+f.bols.length,l.nombre,l.resto?"":l.cant,l.resto?"":l.unitC/100,l.c/100]))));
+      const ws3=X.utils.aoa_to_sheet(det);ws3["!cols"]=[{wch:14},{wch:14},{wch:10},{wch:46},{wch:10},{wch:20},{wch:12}];
+      const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Boletas");X.utils.book_append_sheet(wb,ws2,"Resumen por día");X.utils.book_append_sheet(wb,ws3,"Detalle por producto");
       X.writeFile(wb,"boletas_diarias_"+desde+"_"+hasta+".xlsx");
       notificar("Reporte de Excel descargado");
     }catch(err){notificar("No se pudo crear el Excel: "+(err.message||err),"error");}
@@ -3595,11 +3631,11 @@ function BoletasDiarias({data,dataAll=null,save,del,sesionUsuario=null}){
               <td>{fm(f.monto/1.18)}</td><td>{fm(igv(f.monto))}</td>
               <td style={{fontSize:12}}>{f.partes.length} × <span style={{color:"var(--muted)"}}>{f.partes.map(p=>p.toFixed(2)).join(" + ")}</span></td>
               <td>{f.emitida?(f.cambio?<span className="badge amber" title={"Se emitió por "+fm(f.r.monto)}>Emitida, pero cambió a {fm(f.monto)}</span>:<span className="badge green">Emitida</span>):<span className={"badge "+(f.fecha<sumarDias(hoy,-2)?"red":"amber")}>Por emitir</span>}{f.r?.series&&<div style={{fontSize:10,color:"var(--muted)",marginTop:2}}>{f.r.series}</div>}</td>
-              <td style={{whiteSpace:"nowrap"}}>{f.emitida&&!f.cambio?<button className="btn btn-secondary btn-sm" onClick={()=>deshacer(f)}>Deshacer</button>:<button className="btn btn-primary btn-sm" onClick={()=>setDlg({f,series:f.r?.series||"",fechaEmision:hoy,nota:""})}>✓ Ya emití</button>}</td></tr>))}
+              <td style={{whiteSpace:"nowrap"}}>{f.emitida&&!f.cambio?<button className="btn btn-secondary btn-sm" onClick={()=>deshacer(f)}>Deshacer</button>:<button className="btn btn-primary btn-sm" onClick={()=>setDlg({f,series:f.r?.series||"",fechaEmision:hoy,nota:""})}>🧾 Detalle / ✓ Ya emití</button>}</td></tr>))}
           </tbody>
         </table></div>
       </div>
-      {dlg&&<div className="modal-overlay"><div className="modal">
+      {dlg&&<div className="modal-overlay"><div className="modal" style={{maxHeight:"92vh",overflowY:"auto",maxWidth:620}}>
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}><h3 style={{margin:0}}>Boletas del {fechaDMY(dlg.f.fecha)}{!zonaAct?" · "+dlg.f.zona:""}</h3><CloseBtn onClick={()=>setDlg(null)}/></div>
         <div style={{fontSize:12,color:"var(--muted)",marginBottom:8}}>Emite {dlg.f.partes.length===1?"esta boleta":"estas "+dlg.f.partes.length+" boletas"} en SOL a <strong>clientes varios (sin nombre)</strong>. Usa estos montos tal cual; suman lo vendido ese día ({fm(dlg.f.monto)}).</div>
         <div className="table-wrap"><table>
@@ -3607,7 +3643,16 @@ function BoletasDiarias({data,dataAll=null,save,del,sesionUsuario=null}){
           <tbody>{dlg.f.partes.map((p,i)=>(<tr key={i}><td>{i+1} de {dlg.f.partes.length}</td><td>{(p/1.18).toFixed(2)}</td><td>{igv(p).toFixed(2)}</td><td><strong>{p.toFixed(2)}</strong></td></tr>))}
             {dlg.f.partes.length>1&&<tr style={{borderTop:"1px solid var(--border)",fontWeight:700}}><td>Total del día</td><td>{(dlg.f.monto/1.18).toFixed(2)}</td><td>{igv(dlg.f.monto).toFixed(2)}</td><td>{dlg.f.monto.toFixed(2)}</td></tr>}</tbody>
         </table></div>
-        <div style={{fontSize:11,color:"var(--muted)",margin:"6px 0 10px"}}>Descripción sugerida del ítem: <strong>Venta de productos varios (máquinas expendedoras) {fechaDMY(dlg.f.fecha)}</strong> · cantidad 1.</div>
+        {(dlg.f.bols||[]).length>0&&<div style={{margin:"10px 0"}}>
+          <div style={{fontSize:12,fontWeight:700,marginBottom:4}}>🧾 Qué poner en cada boleta (productos, cantidad y precio con IGV)</div>
+          {dlg.f.bols.map((b,i)=>(<div key={i} style={{border:"1px solid var(--border)",borderRadius:8,marginBottom:8,overflow:"hidden"}}>
+            <div style={{background:"rgba(0,0,0,.04)",padding:"5px 10px",fontSize:12,fontWeight:700,display:"flex",justifyContent:"space-between"}}><span>Boleta {i+1} de {dlg.f.bols.length}</span><span>{fm(b.c/100)}</span></div>
+            <table style={{width:"100%",fontSize:12}}><thead><tr><th>Producto</th><th style={{width:50}}>Cant.</th><th style={{width:80}}>P. unit.</th><th style={{width:80}}>Importe</th></tr></thead>
+              <tbody>{b.lineas.map((l,j)=>(<tr key={j}><td>{l.nombre}</td><td>{l.resto?"—":l.cant}</td><td>{l.resto?"—":(l.unitC/100).toFixed(2)}</td><td>{(l.c/100).toFixed(2)}</td></tr>))}</tbody></table>
+          </div>))}
+          <div style={{fontSize:11,color:"var(--muted)"}}>Si prefieres una sola línea por boleta: <strong>Venta de productos varios (máquinas expendedoras) {fechaDMY(dlg.f.fecha)}</strong> · cantidad 1 · el total de cada boleta.</div>
+        </div>}
+        {!(dlg.f.bols||[]).length&&<div style={{fontSize:11,color:"var(--muted)",margin:"6px 0 10px"}}>Descripción sugerida del ítem: <strong>Venta de productos varios (máquinas expendedoras) {fechaDMY(dlg.f.fecha)}</strong> · cantidad 1.</div>}
         <div className="form-row">
           <div className="form-group"><label>Fecha de emisión</label><input type="date" value={dlg.fechaEmision} onChange={e=>setDlg({...dlg,fechaEmision:e.target.value})}/></div>
           <div className="form-group"><label>Serie y números (opcional)</label><input value={dlg.series} onChange={e=>setDlg({...dlg,series:e.target.value})} placeholder="Ej: B001-120 al B001-122"/></div>
