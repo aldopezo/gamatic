@@ -1639,6 +1639,7 @@ function DepositoPOS({data,save,del,sesionUsuario=null,dataAll=null}){
   const hoy=ahoraLocal().fecha;
   const [dlg,setDlg]=useState(null); // {fecha,esperado,monto,fechaRec,comentario}
   const [soloPend,setSoloPend]=useState(false);
+  const [verUlt,setVerUlt]=useState(false);
   const [nb,setNb]=useState({}); // por fecha de venta: lo que dice el reporte de Niubiz que depositó
   const hace7=(()=>{const d=new Date(hoy+"T12:00:00");d.setDate(d.getDate()-6);return d.toISOString().slice(0,10);})();
   const [desde,setDesde]=useState(hace7);
@@ -1732,7 +1733,24 @@ function DepositoPOS({data,save,del,sesionUsuario=null,dataAll=null}){
         <span className="filtro-label">al</span><input type="date" value={hasta} min={desde} onChange={e=>setHasta(e.target.value)}/>
         <select value={maqF} onChange={e=>setMaqF(e.target.value)}><option value="todas">Todas las máquinas con POS</option>{maqsPOS.map(m=><option key={m.id} value={m.id}>{m.nombre}</option>)}</select>
         <button className="btn btn-secondary btn-sm" onClick={csv} disabled={!filas.length}>⬇ Excel (CSV)</button>
+        <button className={"btn btn-sm "+(verUlt?"btn-primary":"btn-secondary")} onClick={()=>setVerUlt(!verUlt)}>🕒 Últimos reportes subidos</button>
       </div>
+      {verUlt&&(()=>{
+        const ult={};
+        (data.ventasAtento||[]).forEach(v=>{const c=String(v.createdAt||"");const o=ult[v.maquinaId]||(ult[v.maquinaId]={carga:"",hasta:""});if(c>o.carga)o.carga=c;const h=String(v.hasta||v.fecha||"");if(h>o.hasta)o.hasta=h;});
+        const lista=(data.maquinas||[]).filter(m=>m.conPos||ult[m.id]).slice().sort((a,b)=>String(a.nombre).localeCompare(String(b.nombre),"es",{numeric:true}));
+        const ultNiu=[...(data.niubizReportes||[])].sort((x,y)=>String(y.creadoEn||"").localeCompare(String(x.creadoEn||"")))[0];
+        return(<div className="section" style={{marginBottom:12}}>
+          <div className="section-header"><h3>Últimos reportes de Atento subidos, por máquina</h3>{ultNiu&&<span style={{fontSize:11,color:"var(--muted)"}}>🏦 Último depósito Niubiz subido: <strong style={{color:"var(--text)"}}>{ultNiu.creadoEn?fechaHoraLima(ultNiu.creadoEn):fechaDMY(ultNiu.fechaSubida)}</strong> (cubre hasta el {fechaDMY(ultNiu.hasta)})</span>}</div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Máquina</th><th>Última vez que se subió</th><th>Ventas hasta</th><th>Sin subir</th></tr></thead>
+            <tbody>{lista.map(m=>{const u=ult[m.id];const hf=u?String(u.hasta).slice(0,10):"";const d=hf?diasEntre(hf,hoy):null;
+              return(<tr key={m.id}><td><strong>{String(m.nombre).trim()}</strong></td>
+                <td>{u&&u.carga?fechaHoraLima(u.carga):<span style={{color:"var(--red)"}}>Nunca se subió</span>}</td>
+                <td>{u&&u.hasta?fechaDMY(hf)+(String(u.hasta).length>10?" "+String(u.hasta).slice(11,16):""):"—"}</td>
+                <td>{d==null?"—":<span className={"badge "+(d<=1?"green":d<=3?"amber":"red")}>{d<=0?"Al día":d+" día(s)"}</span>}</td></tr>);})}</tbody>
+          </table></div>
+        </div>);})()}
       {error&&<div className="alert-box">{error}</div>}
       <div className="cards">
         {[["Ventas tarjeta + QR",fm(tot.bruto),"amber",tot.n+" operaciones"],["Comisión POS",fm(tot.comision),"red","descontada"],["Debe depositar el POS",fm(tot.neto),"green","neto del período"],["Efectivo (no va al POS)",fm(efectivo),"blue","sin comisión"],["Ya recibido",fm(totRec),"green","confirmado en tu cuenta"],["Pendiente de recibir",fm(totPend),totPend>0.01?"amber":"green",nPend+" día(s) por confirmar"]].map(([l,v,c,sb])=>(
