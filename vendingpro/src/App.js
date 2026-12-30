@@ -4321,15 +4321,17 @@ function Productos({data,save,del,soloEditar=false,recargar=null,usuarioNombre="
           <div className="form-group"><input value={nuevoLote.q} onChange={e=>setNuevoLote({...nuevoLote,q:e.target.value})} placeholder="🔍 Buscar producto…"/></div>
           <div style={{overflowY:"auto",flex:1,border:"1px solid var(--border)",borderRadius:10}}>
             <table style={{width:"100%"}}>
-              <thead><tr><th>Producto</th><th style={{width:90}}>Cantidad</th><th style={{width:110}}>Costo compra (S/)</th><th style={{width:110}}>Precio sugerido (S/)</th><th style={{width:150}}>Vencimiento</th></tr></thead>
+              <thead><tr><th>Producto</th><th style={{width:90}}>Cantidad</th><th style={{width:110}}>Costo compra (S/)</th><th style={{width:110}}>Precio sugerido (S/)</th><th style={{width:80}}>% ganancia</th><th style={{width:150}}>Vencimiento</th></tr></thead>
               <tbody>
-                {lista.length===0&&<tr><td colSpan={5} style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Sin productos</td></tr>}
+                {lista.length===0&&<tr><td colSpan={6} style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Sin productos</td></tr>}
                 {lista.map(p=>{const f=fl[p.id]||{};const act=+f.cantidad>0;return(
                   <tr key={p.id} style={{background:act?"rgba(16,185,129,.07)":"transparent"}}>
                     <td><strong style={{fontSize:12}}>{p.nombre}</strong></td>
                     <td><input type="number" min="0" value={f.cantidad||""} onChange={e=>setFila(p.id,"cantidad",e.target.value)} placeholder="0" style={{width:"100%",padding:"6px 8px"}}/></td>
                     <td><input type="number" min="0" step="0.01" value={f.costo||""} onChange={e=>setFila(p.id,"costo",e.target.value)} placeholder="S/" style={{width:"100%",padding:"6px 8px"}}/></td>
                     <td><input type="number" min="0" step="0.01" value={f.precio||""} onChange={e=>setFila(p.id,"precio",e.target.value)} placeholder={p.precioVenta?String(p.precioVenta):"S/"} style={{width:"100%",padding:"6px 8px"}}/></td>
+                    {(()=>{const c=+f.costo>0?+f.costo:(+p.costo||0);const pr=+f.precio>0?+f.precio:(+p.precioVenta||0);const real=+f.precio>0&&+f.costo>0;const g=c>0&&pr>0?(pr-c)/c*100:null;
+                      return <td title={real?"Con el costo y el precio que escribiste":"Referencial: usa el costo y precio actuales del producto"} style={{fontSize:12,fontWeight:700,whiteSpace:"nowrap",color:g==null?"var(--muted)":(real?(g<20?"var(--red)":g<35?"#f59e0b":"var(--green)"):"var(--muted)")}}>{g==null?"—":g.toFixed(0)+"%"}{g!=null&&!real&&<span style={{fontSize:9,fontWeight:400}}> ref.</span>}</td>;})()}
                     <td><input type="date" value={f.fechaVenc||""} onChange={e=>setFila(p.id,"fechaVenc",e.target.value)} style={{width:"100%",padding:"6px 8px"}}/></td>
                   </tr>);})}
               </tbody>
