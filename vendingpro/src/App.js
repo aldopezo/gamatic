@@ -3771,11 +3771,27 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null,dataAll=null}){
   const dAll=dataAll||data;
   const zonaDeCom=useMemo(()=>zonaDeComercio(dAll),[dAll.ventasAtento,dAll.maquinas]);
   const zonaAct=data.zonaActual?data.zonaActual.nombre:null;
-  const rep=useMemo(()=>{
+  const repBase=useMemo(()=>{
     if(!repRaw)return null;if(!zonaAct)return repRaw;
     const ok=(o)=>zonaDeCom(o.comercio)===zonaAct;
     return{...repRaw,ops:repRaw.ops.filter(ok),cargos:repRaw.cargos.filter(ok)};
   },[repRaw,zonaAct,zonaDeCom]);
+  // Fechas de abono del reporte: se pueden ver por separado o combinadas (lo que debió llegar a la cuenta)
+  const [fechasSel,setFechasSel]=useState([]); // vacío = todas
+  useEffect(()=>{setFechasSel([]);},[repRaw]);
+  const kAbono=(o)=>o.fechaDep||o.fecha||"";
+  const porAbono=useMemo(()=>{
+    if(!repBase)return [];const m={};
+    const g=(d)=>(m[d]=m[d]||{fecha:d,n:0,imp:0,com:0,cargos:0,dep:0});
+    repBase.ops.forEach(o=>{const x=g(kAbono(o));x.n++;x.imp+=o.importe;x.com+=(+o.comision||0)+(+o.igv||0);x.dep+=o.depositado;});
+    repBase.cargos.forEach(c=>{const x=g(kAbono(c));x.cargos+=c.depositado;x.dep+=c.depositado;});
+    return Object.values(m).sort((a,b)=>a.fecha.localeCompare(b.fecha));
+  },[repBase]);
+  const rep=useMemo(()=>{
+    if(!repBase)return null;if(!fechasSel.length)return repBase;
+    const ok=(o)=>fechasSel.includes(kAbono(o));
+    return{...repBase,ops:repBase.ops.filter(ok),cargos:repBase.cargos.filter(ok)};
+  },[repBase,fechasSel]);
   const resZona=useMemo(()=>{
     if(!repRaw)return null;const o={};
     repRaw.ops.forEach(x=>{const z=zonaDeCom(x.comercio)||"Sin máquina";const a=(o[z]=o[z]||{n:0,imp:0,com:0});a.n++;a.imp+=x.importe;a.com+=x.comision+x.igv;});
@@ -3868,6 +3884,29 @@ function ConciliacionNiubiz({data,save,del,sesionUsuario=null,dataAll=null}){
             <tbody>{Object.entries(resZona).sort((a,b)=>a[0].localeCompare(b[0])).map(([z,a])=>(<tr key={z} style={z===zonaAct?{background:"rgba(245,158,11,.1)",fontWeight:700}:undefined}><td style={{padding:"6px 12px"}}>{z===zonaAct?"▶ ":""}{z}</td><td style={{textAlign:"center"}}>{a.n}</td><td style={{textAlign:"center"}}>S/ {a.imp.toFixed(2)}</td><td style={{textAlign:"center"}}>S/ {a.com.toFixed(2)}</td></tr>))}</tbody></table>
           <div style={{padding:"6px 12px",fontSize:11,color:"var(--muted)"}}>{zonaAct?"Abajo se muestra solo la zona "+zonaAct+".":"Abajo se muestran todas las zonas."}{resZona["Sin máquina"]?" «Sin máquina»: comercios que aún no están ligados a una máquina (se ligan al subir ventas de Atento).":""}</div>
         </div>}
+        {repBase&&porAbono.length>0&&(()=>{
+          const sel=fechasSel.length?porAbono.filter(x=>fechasSel.includes(x.fecha)):porAbono;
+          const T=sel.reduce((t,x)=>({n:t.n+x.n,imp:t.imp+x.imp,com:t.com+x.com,cargos:t.cargos+x.cargos,dep:t.dep+x.dep}),{n:0,imp:0,com:0,cargos:0,dep:0});
+          const toggle=(d)=>setFechasSel(a=>a.includes(d)?a.filter(x=>x!==d):[...a,d]);
+          const m2=(n)=>"S/ "+(+n||0).toLocaleString("es-PE",{minimumFractionDigits:2,maximumFractionDigits:2});
+          return(<div style={{marginTop:14,border:"1px solid var(--border)",borderRadius:10,overflow:"hidden"}}>
+            <div style={{padding:"8px 12px",background:"rgba(0,0,0,.03)",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+              <strong style={{fontSize:12}}>📅 Fechas de abono{zonaAct?" · "+zonaAct:""}</strong>
+              <span style={{fontSize:11,color:"var(--muted)"}}>Marca una o varias para ver cada día por separado o combinarlos.</span>
+              <button className={"btn btn-sm "+(!fechasSel.length?"btn-primary":"btn-secondary")} onClick={()=>setFechasSel([])}>Todas</button>
+            </div>
+            <div className="table-wrap"><table style={{fontSize:12}}>
+              <thead><tr><th style={{width:34}}></th><th>Fecha de abono</th><th>Operaciones</th><th>Importe vendido</th><th>Comisión + IGV</th><th>Otros cargos</th><th>Debió llegar a tu cuenta</th></tr></thead>
+              <tbody>
+                {porAbono.map(x=>{const on=!fechasSel.length||fechasSel.includes(x.fecha);return(<tr key={x.fecha} onClick={()=>toggle(x.fecha)} style={{cursor:"pointer",opacity:on?1:.45}}>
+                  <td><input type="checkbox" checked={fechasSel.includes(x.fecha)} onChange={()=>toggle(x.fecha)} onClick={e=>e.stopPropagation()}/></td>
+                  <td><strong>{x.fecha?fechaDMY(x.fecha):"Sin fecha"}</strong></td><td>{x.n}</td><td>{m2(x.imp)}</td><td style={{color:"var(--red)"}}>-{m2(x.com)}</td><td style={{color:x.cargos?"var(--red)":"var(--muted)"}}>{x.cargos?m2(x.cargos):"—"}</td><td><strong>{m2(x.dep)}</strong></td></tr>);})}
+                <tr style={{borderTop:"2px solid var(--border)",fontWeight:800,background:"rgba(16,185,129,.07)"}}>
+                  <td></td><td>{fechasSel.length?"Seleccionadas ("+sel.length+")":"Total del reporte"}</td><td>{T.n}</td><td>{m2(T.imp)}</td><td style={{color:"var(--red)"}}>-{m2(T.com)}</td><td>{T.cargos?m2(T.cargos):"—"}</td><td style={{color:"var(--green)",fontSize:14}}>{m2(T.dep)}</td></tr>
+              </tbody>
+            </table></div>
+            <div style={{padding:"6px 12px",fontSize:11,color:"var(--muted)"}}>«Debió llegar a tu cuenta» = lo depositado por Niubiz de esas operaciones, menos mensualidades y otros cargos de esas fechas. Compáralo con tu estado de cuenta. Las tablas de abajo también se filtran por las fechas marcadas.</div>
+          </div>);})()}
         {error&&<div style={{marginTop:10,padding:"9px 12px",background:"rgba(239,68,68,.1)",border:"1px solid rgba(239,68,68,.3)",borderRadius:8,fontSize:12,color:"var(--red)"}}>{/^⛔/.test(error)?"":"⚠️ "}{error}</div>}
         <div style={{marginTop:12,fontSize:12,color:"var(--muted)"}}>
           Contrato aplicado: <strong>{tarifa0.nombre}</strong> — {tarifa0.tasa}% + S/ {tarifa0.fijo.toFixed(2)} por operación (sin IGV), alquiler S/ {tarifa0.mensual.toFixed(2)} al mes, IGV {tarifa0.igv}%. Para cambiarlo ve a <strong>Cobranzas → Contratos POS</strong>.
